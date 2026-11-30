@@ -136,6 +136,12 @@ details[open]>summary::after{content:"︿"}
 .tabs{display:flex;gap:6px;margin-bottom:12px}
 .tabs a{flex:1;text-align:center;text-decoration:none;font-weight:700;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:10px;padding:8px}
 .tabs a[aria-current="page"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.mbar{display:grid;grid-template-columns:62px 1fr 44px;gap:8px;align-items:center;font-size:.85rem;padding:5px 0}
+.mbar .track{position:relative;height:16px;border-radius:6px;background:var(--wash);overflow:hidden}
+.mbar .due{position:absolute;inset-block:0;inset-inline-start:0;background:var(--muted);opacity:.35}
+.mbar .got{position:absolute;inset-block:3px;inset-inline-start:0;background:var(--good);border-radius:4px}
+.mbar b{text-align:end}
+.grade{font-weight:800}
 .rep-row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .rep-row:last-child{border-bottom:0}
 </style>
@@ -703,6 +709,7 @@ function tabs(cur){
   return '<nav class="tabs" aria-label="الأقسام"><a href="#list"' + (cur === 'list' ? ' aria-current="page"' : '') + '>العملاء</a>' +
     '<a href="#day"' + (cur === 'day' ? ' aria-current="page"' : '') + '>تحصيل اليوم</a>' +
     '<a href="#box"' + (cur === 'box' ? ' aria-current="page"' : '') + '>الدرج</a>' +
+    (isOwner() ? '<a href="#rep"' + (cur === 'rep' ? ' aria-current="page"' : '') + '>التقارير</a>' : '') +
     (isOwner() ? '<a href="#staff"' + (cur === 'staff' ? ' aria-current="page"' : '') + '>الموظفين</a>' : '') + '</nav>';
 }
 function renderGate(){
@@ -1059,9 +1066,137 @@ function boxText(){
     '\nالفكة لبكرة: ' + fmt(cl.left) + '\nاتسلّم: ' + fmt(round2(cl.counted - cl.left)) : '') +
     ((r.instOther + r.saleOther) ? '\nتحويلات: ' + fmt(r.instOther + r.saleOther) : '');
 }
+
+/* ---------- reports (owner): monthly collection, late groups, VIP, customer rating ---------- */
+var EARLY_DAYS = 3;
+function payTimeline(c, k){
+  // each installment payment with the due date of the installment it paid and how early (+) or late (-) it was, in days
+  var out = [], paidBefore = 0, K = k.A.length;
+  payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function(p){
+    var amt = (+p.amount || 0) - (+p.extra || 0);
+    if (p.type === 'تسوية' || !k.bg){ paidBefore += amt; return; }
+    var cov = 0; while (cov < K && k.cum[cov + 1] <= paidBefore + 0.5) cov++;
+    var inst = cov + 1;
+    if (inst <= K){
+      var perm = (c.perms || []).some(function(x){ return x.inst === inst; });
+      var due = edate(k.bg, inst - 1 + (perm ? 1 : 0));
+      out.push({ date: p.date, inst: inst, early: Math.round((due - pd(p.date)) / 86400000) });
+    }
+    paidBefore += amt;
+  });
+  return out;
+}
+function rating(c, k){
+  var tl = payTimeline(c, k), on = 0, l7 = 0, l30 = 0, lateN = 0, early = 0, eSum = 0;
+  tl.forEach(function(x){
+    if (x.early >= -EARLY_DAYS) on++; else { lateN++; if (x.early >= -7) l7++; else if (x.early >= -30) l30++; }
+    if (x.early > 0){ early++; eSum += x.early; }
+  });
+  var unpaid = k.late > (+S.set.minLate || 0) ? Math.max(1, Math.max(0, k.X - k.AO) - k.cov) : 0;
+  var n = on + lateN + unpaid, score = null;
+  if (n) score = Math.max(0, Math.round(100 * (on + 0.7 * l7 + 0.4 * l30) / n) - (k.status === 'متعثر' ? 20 : 0));
+  var grade = score === null ? 'جديد' : score >= 85 ? 'ممتاز' : score >= 65 ? 'كويس' : score >= 40 ? 'متوسط' : 'خطر';
+  return { score: score, grade: grade, early: early, earlyAvg: early ? Math.round(eSum / early * 10) / 10 : 0, pays: tl.length };
+}
+var GRADE_COLOR = { 'ممتاز': 'var(--good)', 'كويس': 'var(--accent)', 'متوسط': 'var(--warn-ink)', 'خطر': 'var(--bad)', 'جديد': 'var(--muted)' };
+function monthDue(c, k, y, m){
+  // amount of the installment that falls in calendar month (y, m), 0 if none
+  if (!k.bg || k.settled && k.lastSettle && k.lastSettle < iso(new Date(y, m, 1))) return 0;
+  var j = (y - k.bg.getFullYear()) * 12 + m - k.bg.getMonth();
+  return (j >= 0 && j < k.A.length) ? k.A[j] : 0;
+}
+function monthsBack(n){
+  var t = today0(), out = [];
+  for (var i = n - 1; i >= 0; i--){ var d = new Date(t.getFullYear(), t.getMonth() - i, 1); out.push({ y: d.getFullYear(), m: d.getMonth() }); }
+  return out;
+}
+function renderRep(){
+  var h = tabs('rep');
+  if (S.mode === 'pending') return h + '<p class="loading">جاري التحميل...</p>';
+  var rows = S.contracts.map(function(c){
+    var k = calc(c);
+    if (k.settled){ var sp = payList(c).filter(function(p){ return p.type === 'تسوية'; }).map(function(p){ return p.date; }).sort(); k.lastSettle = sp[sp.length - 1]; }
+    return { c: c, k: k };
+  });
+  var tab = S.repTab || 'month';
+  var tl = [['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء']];
+  h += '<div class="filters">' + tl.map(function(t){ return '<button type="button" data-act="repTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
+
+  if (tab === 'month'){
+    var ms = monthsBack(12), collected = {};
+    S.pays.forEach(function(p){ var key = String(p.date || '').slice(0, 7); collected[key] = (collected[key] || 0) + (+p.amount || 0); });
+    var data = ms.map(function(x){
+      var due = 0; rows.forEach(function(r){ due += monthDue(r.c, r.k, x.y, x.m); });
+      var key = x.y + '-' + pad(x.m + 1);
+      return { label: MONTHS[x.m] + ' ' + String(x.y).slice(2), due: due, got: collected[key] || 0 };
+    });
+    var cur = data[data.length - 1], max = 1;
+    data.forEach(function(d){ max = Math.max(max, d.due, d.got); });
+    h += '<div class="tiles"><div class="tile"><span>مستحق الشهر ده</span><b>' + fmt(cur.due) + '</b></div><div class="tile"><span>اتحصّل</span><b>' + fmt(cur.got) + '</b></div>' +
+      '<div class="tile"><span>النسبة</span><b>' + (cur.due ? Math.round(cur.got / cur.due * 100) : 0) + '%</b></div></div>';
+    h += '<div class="card"><h2>آخر 12 شهر</h2><p class="sub" style="margin-top:0">الرمادي = المستحق، والأخضر = اللي اتحصّل فعلاً (أقساط ومتأخرات وإضافات)</p>' + data.slice().reverse().map(function(d){
+      return '<div class="mbar"><span>' + d.label + '</span><div class="track"><i class="due" style="width:' + (d.due / max * 100) + '%"></i><i class="got" style="width:' + (d.got / max * 100) + '%"></i></div>' +
+        '<b>' + (d.due ? Math.round(d.got / d.due * 100) + '%' : '-') + '</b></div>' +
+        '<div class="rep-row" style="padding-top:0;font-size:.82rem;color:var(--muted)"><span>اتحصّل ' + fmt(d.got) + '</span><span>من ' + fmt(d.due) + '</span></div>';
+    }).join('') + '</div>';
+  }
+
+  if (tab === 'late'){
+    var g1 = [], g2 = [];
+    rows.forEach(function(r){ if (r.k.status === 'متأخر شهر') g1.push(r); else if (r.k.status === 'متعثر') g2.push(r); });
+    [g1, g2].forEach(function(g){ g.sort(function(a, b){ return b.k.late - a.k.late; }); });
+    var sum = function(g){ var t = 0; g.forEach(function(r){ t += r.k.late; }); return t; };
+    h += '<div class="tiles" style="grid-template-columns:1fr 1fr"><div class="tile late"><span>متأخر شهر (' + fmt(sum(g1)) + ')</span><b>' + g1.length + '</b></div>' +
+      '<div class="tile late"><span>شهرين وأكتر (' + fmt(sum(g2)) + ')</span><b>' + g2.length + '</b></div></div>';
+    [['شهرين وأكتر', g2, 'g2'], ['متأخر شهر', g1, 'g1']].forEach(function(G){
+      h += '<div class="card"><div class="c-top"><h2 style="margin:0">' + G[0] + '</h2>' + (G[1].length ? '<button type="button" class="btn small" data-act="copyGroup" data-f="' + G[2] + '">نسخ القائمة</button>' : '') + '</div>' +
+        (G[1].length ? '<ul class="pay-list">' + G[1].map(function(r){
+          return '<li><div class="pi"><b>' + esc(r.c.name) + ' · ' + fmt(r.k.late) + ' جنيه</b><small>#' + r.c.n + ' · ' + monthsTxt(r.k.lm) + (r.c.phone ? ' · ' + esc(r.c.phone) : '') + '</small></div>' +
+            '<button type="button" class="btn small ghost" data-act="open" data-id="' + r.c.n + '">فتح</button></li>';
+        }).join('') + '</ul>' : '<p class="empty" style="margin:0">مفيش.</p>') + '</div>';
+    });
+    S.lateGroups = { g1: g1, g2: g2 };
+  }
+
+  if (tab === 'vip'){
+    var vip = rows.filter(function(r){ return WORK[r.k.status] || r.k.status === 'خلصان'; }).map(function(r){ r.r = rating(r.c, r.k); return r; })
+      .filter(function(r){ return r.r.early >= 1 && r.k.late <= (+S.set.minLate || 0); })
+      .sort(function(a, b){ return b.r.early - a.r.early || b.r.earlyAvg - a.r.earlyAvg; });
+    h += '<div class="card"><h2>العملاء المميزين (' + vip.length + ')</h2><p class="sub" style="margin-top:0">بيدفعوا قبل الميعاد ومعليهمش متأخرات. مترتبين بعدد مرات الدفع بدري.</p>' +
+      (vip.length ? '<ul class="pay-list">' + vip.slice(0, 100).map(function(r, i){
+        return '<li><div class="pi"><b>' + (i + 1) + '. ' + esc(r.c.name) + '</b><small>دفع بدري ' + r.r.early + ' من ' + r.r.pays + ' مرة · متوسط ' + r.r.earlyAvg + ' يوم بدري' + (r.c.device ? ' · ' + esc(r.c.device) : '') + '</small></div>' +
+          '<button type="button" class="btn small ghost" data-act="open" data-id="' + r.c.n + '">فتح</button></li>';
+      }).join('') + '</ul>' : '<p class="empty" style="margin:0">لسه مفيش.</p>') + '</div>';
+  }
+
+  if (tab === 'rate'){
+    var rt = rows.filter(function(r){ return WORK[r.k.status]; }).map(function(r){ r.r = rating(r.c, r.k); return r; });
+    var cnt = { 'ممتاز': 0, 'كويس': 0, 'متوسط': 0, 'خطر': 0, 'جديد': 0 };
+    rt.forEach(function(r){ cnt[r.r.grade]++; });
+    var gf = S.gradeF || 'all';
+    h += '<div class="filters">' + [['all', 'الكل (' + rt.length + ')']].concat(Object.keys(cnt).map(function(g){ return [g, g + ' (' + cnt[g] + ')']; })).map(function(f){
+      return '<button type="button" data-act="gradeF" data-f="' + f[0] + '" aria-pressed="' + (gf === f[0]) + '">' + f[1] + '</button>';
+    }).join('') + '</div>';
+    var list = rt.filter(function(r){ return gf === 'all' || r.r.grade === gf; })
+      .sort(function(a, b){ return (b.r.score === null ? -1 : b.r.score) - (a.r.score === null ? -1 : a.r.score); });
+    h += '<div class="card"><p class="sub" style="margin-top:0">الدرجة من 100: القسط في ميعاده (لحد ' + EARLY_DAYS + ' أيام) = كاملة، متأخر لحد أسبوع = 70%، لحد شهر = 40%، أكتر أو لسه ما اتدفعش = صفر، وخصم 20 لو متعثر دلوقتي.</p>' +
+      (list.length ? '<ul class="pay-list">' + list.slice(0, S.limit).map(function(r){
+        return '<li><div class="pi"><b>' + esc(r.c.name) + '</b><small>#' + r.c.n + ' · ' + esc(r.k.status) + '</small></div>' +
+          '<span class="grade" style="color:' + GRADE_COLOR[r.r.grade] + '">' + (r.r.score === null ? '' : r.r.score + ' · ') + r.r.grade + '</span>' +
+          '<button type="button" class="btn small ghost" data-act="open" data-id="' + r.c.n + '">فتح</button></li>';
+      }).join('') + '</ul>' : '<p class="empty" style="margin:0">مفيش.</p>') +
+      (list.length > S.limit ? '<button type="button" class="btn small" data-act="moreRep">عرض أكتر</button>' : '') + '</div>';
+  }
+  return h;
+}
+function groupText(key){
+  var g = (S.lateGroups || {})[key] || [];
+  return (key === 'g2' ? 'متأخرين شهرين وأكتر' : 'متأخرين شهر') + ' - ' + S.set.shop + ' (' + g.length + ')\n' +
+    g.map(function(r){ return r.c.name + ' (#' + r.c.n + ')' + (r.c.phone ? ' - ' + r.c.phone : '') + ' - ' + fmt(r.k.late) + ' جنيه (' + monthsTxt(r.k.lm) + ')'; }).join('\n');
+}
 function renderAll(){
   var main = $('main'), title = $('title'), back = $('back'), who = $('who'), c = null;
-  back.hidden = S.view === 'list' || S.view === 'day' || S.view === 'box' || S.view === 'staff' || !S.user;
+  back.hidden = S.view === 'list' || S.view === 'day' || S.view === 'box' || S.view === 'rep' || S.view === 'staff' || !S.user;
   who.hidden = !S.user; if (S.user) who.textContent = S.user.name + ' · خروج';
   if (S.view === 'pub'){
     var staffIn = S.user && S.user.role !== 'customer';
@@ -1079,7 +1214,7 @@ function renderAll(){
   if (S.user.role === 'customer'){
     back.hidden = true; title.textContent = 'كشف حسابي'; main.innerHTML = renderMe(); renderNote(); needRender = false; return;
   }
-  if ((S.view === 'edit' || S.view === 'staff') && !isOwner()){ S.view = 'list'; }
+  if ((S.view === 'edit' || S.view === 'staff' || S.view === 'rep') && !isOwner()){ S.view = 'list'; }
   if (S.view === 'staff'){
     title.textContent = 'الموظفين'; main.innerHTML = renderStaff();
   } else if (S.view === 'new'){
@@ -1098,6 +1233,8 @@ function renderAll(){
     } else { title.textContent = c.name; main.innerHTML = renderDetail(c); }
   } else if (S.view === 'day'){
     title.textContent = 'تحصيل اليوم'; main.innerHTML = renderDay();
+  } else if (S.view === 'rep'){
+    title.textContent = 'التقارير'; main.innerHTML = renderRep();
   } else if (S.view === 'box'){
     title.textContent = 'الدرج'; main.innerHTML = renderBox();
   } else {
@@ -1127,6 +1264,7 @@ function route(){
   else if ((m = /^s-([a-z0-9.]+)$/.exec(h))){ S.view = 'pub'; S.curId = m[1]; }
   else if (h === 'day'){ S.view = 'day'; S.curId = null; }
   else if (h === 'box'){ S.view = 'box'; S.curId = null; }
+  else if (h === 'rep'){ S.view = 'rep'; S.curId = null; S.limit = 60; }
   else if (h === 'staff'){ S.view = 'staff'; S.curId = null; }
   else { S.view = 'list'; S.curId = null; S.draft = null; }
   S.confirm = null;
@@ -1242,6 +1380,10 @@ $('main').addEventListener('click', function(e){
   }
   if (act === 'reclose'){ if (isOwner()){ S.confirm = 'reclose'; renderAll(); } return; }
   if (act === 'copyBox'){ copyText(boxText()); return; }
+  if (act === 'repTab'){ S.repTab = btn.dataset.f; S.limit = 60; renderAll(); window.scrollTo(0, 0); return; }
+  if (act === 'gradeF'){ S.gradeF = btn.dataset.f; S.limit = 60; renderAll(); return; }
+  if (act === 'moreRep'){ S.limit += 60; renderAll(); return; }
+  if (act === 'copyGroup'){ copyText(groupText(btn.dataset.f)); return; }
   if (act === 'edit'){ if (!isOwner()) return; S.draft = null; nav('edit-' + btn.dataset.id); return; }
   if (!c) return;
   if (act === 'addPay'){
