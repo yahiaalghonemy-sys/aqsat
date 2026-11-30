@@ -822,10 +822,10 @@ function renderList(){
 
 var METHODS = ['كاش', 'فودافون كاش', 'إنستاباي'];
 function newDraft(c){
-  if (c) return { editId: c.n, name: c.name, phone: c.phone || '', nid: c.nid || '', device: c.device || '', cash: String(c.cash || ''), down: String(c.down || 0),
+  if (c) return { editId: c.n, name: c.name, phone: c.phone || '', nid: c.nid || '', device: c.device || '', cash: String(c.cash || ''), down: String(c.down || 0), cost: c.cost ? String(c.cost) : '',
                   total: String(c.total), months: String(c.months), plan: (c.plan && c.plan.length) ? c.plan.map(function(x){ return x.m + '×' + x.a; }).join(' + ') : '', first: c.first || '', sold: c.sold || '', gname: c.gname || '', gphone: c.gphone || '', email: c.email || '', notes: c.notes || '' };
   var n = edate(today0(), 1); n.setDate(1);
-  return { editId: null, name: '', phone: '', nid: '', device: '', cash: '', down: '', total: '', months: '10', plan: '', first: iso(n), sold: iso(today0()), gname: '', gphone: '', email: '', notes: '' };
+  return { editId: null, name: '', phone: '', nid: '', device: '', cash: '', down: '', cost: '', total: '', months: '10', plan: '', first: iso(n), sold: iso(today0()), gname: '', gphone: '', email: '', notes: '' };
 }
 function parsePlan(t){
   var out = [], re = /(\d+)\s*[Mm]?\s*[*x×X]\s*(\d+(?:\.\d+)?)/g, m;
@@ -852,6 +852,7 @@ function renderForm(){
     fld('device', 'الجهاز', 'device', d) +
     fld('email', 'جيميل العميل (عشان يشوف كشف حسابه)', 'email', d, 'type="email" dir="ltr" style="text-align:right" autocomplete="off"') +
     '<div class="two">' + fld('cash', 'السعر الكاش', 'cash', d, num) + fld('down', 'المقدم', 'down', d, num) + '</div>' +
+    (isOwner() ? fld('cost', 'سعر الشرا (للجرد · مش بيظهر للعميل)', 'cost', d, num) : '') +
     '<div class="two">' + fld('total', 'إجمالي القسط', 'total', d, num) + fld('months', 'عدد الشهور', 'months', d, 'type="number" inputmode="numeric" min="1" max="60" step="1"') + '</div>' +
     fld('plan', 'أقساط مش ثابتة؟ اكتب الخطة (اختياري)', 'plan', d, 'type="text" dir="ltr" style="text-align:right" placeholder="1×2500 + 8×1250"') +
     '<p class="sub" style="margin:-6px 0 12px">لو كتبت خطة بيتحسب الإجمالي وعدد الشهور منها وبيتجاهل الخانتين اللي فوق.</p>' +
@@ -891,6 +892,7 @@ function renderDetail(c){
     '<div><span>آخر دفعة</span><b>' + (k.last ? fmtISO(k.last) : '-') + '</b></div>' +
     '<div><span>السعر الكاش</span><b>' + fmt(c.cash) + '</b></div>' +
     '<div><span>المقدم</span><b>' + fmt(c.down) + '</b></div>' +
+    (isOwner() && c.cost ? '<div><span>سعر الشرا</span><b>' + fmt(c.cost) + '</b></div><div><span>ربح العقد</span><b>' + fmt((+c.down || 0) + (+c.total || 0) - c.cost) + ' (' + Math.round(profitRatio(c) * 100) + '%)</b></div>' : '') +
     (c.sold ? '<div><span>تاريخ البيع</span><b>' + fmtISO(c.sold) + '</b></div>' : '') +
     (k.extras ? '<div><span>إضافات على الحساب</span><b>' + fmt(k.extras) + '</b></div>' : '') +
     (c.gname || c.gphone ? '<div class="wide"><span>الضامن</span><b style="font-weight:500">' + esc(c.gname || '') + (c.gphone ? ' · <a href="tel:' + esc(c.gphone) + '" dir="ltr">' + esc(c.gphone) + '</a>' : '') + '</b></div>' : '') +
@@ -1178,6 +1180,82 @@ function dashHtml(rows){
     ST_COLORS.filter(function(x){ return cnt[x[0]]; }).map(function(x){ return '<div><s style="background:' + x[1] + '"></s>' + x[0] + '<b>' + cnt[x[0]] + '</b></div>'; }).join('') + '</div></div></div>';
   return h;
 }
+
+/* ---------- semi-annual stock-take: profit realised in proportion to the money collected ---------- */
+function profitRatio(c){
+  var rev = (+c.down || 0) + (+c.total || 0), cost = +c.cost || 0;
+  return (cost > 0 && rev > 0) ? (rev - cost) / rev : null;
+}
+function contractProfit(c, from, to){
+  // profit that came in between from..to (inclusive ISO dates); each collected pound carries the contract's profit share,
+  // and a settlement realises whatever profit is left after its discount
+  var ratio = profitRatio(c), r = { got: 0, coll: 0, pending: 0 };
+  if (ratio === null) return null;
+  var cost = +c.cost, down = +c.down || 0, cumColl = down, cumProfit = ratio * down;
+  var inP = function(d){ return d && d >= from && d <= to; };
+  if (inP(c.sold)){ r.got += ratio * down; r.coll += down; }
+  payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function(p){
+    var amt = (+p.amount || 0) - (+p.extra || 0), pr;
+    if (p.type === 'تسوية') pr = (cumColl + amt - cost) - cumProfit; else pr = ratio * amt;
+    cumColl += amt; cumProfit += pr;
+    if (inP(p.date)){ r.got += pr; r.coll += amt; }
+  });
+  return r;
+}
+function halfOf(d){ var y = d.getFullYear(); return d.getMonth() < 6 ? [y + '-01-01', y + '-06-30'] : [y + '-07-01', y + '-12-31']; }
+function profitPeriod(){
+  var t = today0(), p = S.prPreset || 'half';
+  if (p === 'half') return halfOf(t);
+  if (p === 'prev'){ var h = halfOf(t), d = pd(h[0]); d.setDate(d.getDate() - 1); return halfOf(d); }
+  if (p === 'year') return [t.getFullYear() + '-01-01', t.getFullYear() + '-12-31'];
+  return [S.prFrom || halfOf(t)[0], S.prTo || iso(t)];
+}
+function profitHtml(rows){
+  var per = profitPeriod(), from = per[0], to = per[1];
+  var presets = [['half', 'النص ده'], ['prev', 'النص اللي فات'], ['year', 'السنة دي'], ['custom', 'فترة تانية']];
+  var h = '<div class="filters">' + presets.map(function(x){ return '<button type="button" data-act="prPreset" data-f="' + x[0] + '" aria-pressed="' + ((S.prPreset || 'half') === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
+  if ((S.prPreset || 'half') === 'custom') h += '<div class="card"><div class="two"><div class="field" style="margin:0"><label for="prf">من</label><input id="prf" data-s="prFrom" type="date" value="' + esc(from) + '"></div>' +
+    '<div class="field" style="margin:0"><label for="prt">لحد</label><input id="prt" data-s="prTo" type="date" value="' + esc(to) + '"></div></div></div>';
+  var inst = 0, coll = 0, missing = [], unreal = { ok: 0, late: 0 }, missColl = 0;
+  rows.forEach(function(r){
+    var cp = contractProfit(r.c, from, to);
+    if (!cp){
+      var mc = 0; if (r.c.sold >= from && r.c.sold <= to) mc += +r.c.down || 0;
+      payList(r.c).forEach(function(p){ if (p.date >= from && p.date <= to) mc += (+p.amount || 0) - (+p.extra || 0); });
+      if (WORK[r.k.status] || mc) missing.push(r); missColl += mc; return;
+    }
+    inst += cp.got; coll += cp.coll;
+    if (WORK[r.k.status]){
+      var left = profitRatio(r.c) * Math.max(0, (+r.c.total || 0) - r.k.instPaid);
+      if (r.k.status === 'متأخر شهر' || r.k.status === 'متعثر') unreal.late += left; else unreal.ok += left;
+    }
+  });
+  var sale = 0, saleCost = 0, saleMiss = 0, saleMissN = 0, exp = 0, expBy = {};
+  S.cash.forEach(function(x){
+    if (!(x.date >= from && x.date <= to)) return;
+    if (+x.cost > 0){ sale += (+x.amount || 0) - x.cost; saleCost += +x.cost; } else { saleMiss += +x.amount || 0; saleMissN++; }
+  });
+  S.exps.forEach(function(x){ if (x.date >= from && x.date <= to){ exp += +x.amount || 0; expBy[x.cat] = (expBy[x.cat] || 0) + (+x.amount || 0); } });
+  var net = inst + sale - exp;
+  h += '<p class="sub" style="margin:0 0 10px">من ' + fmtISO(from) + ' لحد ' + fmtISO(to) + '</p>';
+  h += '<div class="big"><div class="k green"><span>صافي الربح</span><b>' + fmt(Math.round(net)) + '</b><small>بعد المصروفات</small></div>' +
+    '<div class="k blue"><span>ربح الأقساط اللي اتحصّلت</span><b>' + fmt(Math.round(inst)) + '</b><small>من ' + fmt(Math.round(coll)) + ' اتحصّل</small></div></div>';
+  h += '<div class="card"><h2>التفاصيل</h2>' + row('ربح الأقساط والمقدمات', Math.round(inst)) + row('+ ربح البيع الكاش', Math.round(sale)) + row('− المصروفات', Math.round(exp)) +
+    '<div class="rep-row" style="font-size:1.1rem"><span><b>صافي الربح</b></span><b>' + fmt(Math.round(net)) + '</b></div>' +
+    (Object.keys(expBy).length ? '<details style="margin-top:8px"><summary>المصروفات حسب البند</summary>' + Object.keys(expBy).map(function(k2){ return row(esc(k2), expBy[k2]); }).join('') + '</details>' : '') + '</div>';
+  h += '<div class="card"><h2>ربح لسه برّه عند العملاء</h2><p class="sub" style="margin-top:0">الجزء من الربح اللي جوه الأقساط اللي لسه ما اتدفعتش.</p>' +
+    row('عند المنتظمين', Math.round(unreal.ok)) + row('عند المتأخرين والمتعثرين', Math.round(unreal.late)) + '</div>';
+  if (missing.length || saleMissN){
+    h += '<div class="card"><h2>ناقص سعر الشرا</h2><p class="sub" style="margin-top:0">دول مش داخلين في الحساب لحد ما تكتب سعر الشرا.' +
+      (missColl ? ' اتحصّل منهم ' + fmt(missColl) + ' في الفترة دي.' : '') + (saleMissN ? ' و' + saleMissN + ' بيعة كاش بـ ' + fmt(saleMiss) + ' من غير سعر شرا.' : '') + '</p>';
+    if (missing.length) h += '<ul class="pay-list">' + missing.slice(0, S.limit).map(function(r){
+      return '<li><div class="pi"><b>' + esc(r.c.name) + '</b><small>#' + r.c.n + (r.c.device ? ' · ' + esc(r.c.device) : '') + ' · كاش ' + fmt(r.c.cash) + ' · إجمالي ' + fmt((+r.c.down || 0) + (+r.c.total || 0)) + '</small></div>' +
+        '<input type="number" inputmode="decimal" min="0" placeholder="سعر الشرا" data-s="costOf" data-id="' + r.c.n + '" style="width:120px" aria-label="سعر شرا ' + esc(r.c.name) + '"></li>';
+    }).join('') + '</ul>' + (missing.length > S.limit ? '<button type="button" class="btn small" data-act="moreRep">عرض أكتر</button>' : '');
+    h += '</div>';
+  }
+  return h;
+}
 function renderRep(){
   var h = tabs('rep');
   if (S.mode === 'pending') return h + '<p class="loading">جاري التحميل...</p>';
@@ -1187,10 +1265,11 @@ function renderRep(){
     return { c: c, k: k };
   });
   var tab = S.repTab || 'dash';
-  var tl = [['dash', 'لوحة التحكم'], ['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء']];
+  var tl = [['dash', 'لوحة التحكم'], ['profit', 'الجرد والأرباح'], ['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء']];
   h += '<div class="filters">' + tl.map(function(t){ return '<button type="button" data-act="repTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
 
   if (tab === 'dash') h += dashHtml(rows);
+  if (tab === 'profit') h += profitHtml(rows);
   if (tab === 'month'){
     var data = monthlyData(rows, 12);
     var cur = data[data.length - 1], max = 1;
@@ -1402,6 +1481,7 @@ function saveFromDraft(){
   }
   c.name = name; c.phone = d.phone.trim(); c.nid = d.nid.trim(); c.device = d.device.trim();
   c.cash = parseFloat(d.cash) || 0; c.down = parseFloat(d.down) || 0; c.total = total; c.months = months;
+  if (isOwner()){ var cst = parseFloat(d.cost); if (cst > 0) c.cost = round2(cst); else delete c.cost; }
   if (plan) c.plan = plan; else delete c.plan;
   if (!d.editId && S.user) c.createdBy = S.user.name;
   c.first = d.first; c.sold = d.sold; c.gname = d.gname.trim(); c.gphone = d.gphone.trim(); c.notes = d.notes.trim();
@@ -1466,6 +1546,7 @@ $('main').addEventListener('click', function(e){
   if (act === 'reclose'){ if (isOwner()){ S.confirm = 'reclose'; renderAll(); } return; }
   if (act === 'copyBox'){ copyText(boxText()); return; }
   if (act === 'repTab'){ S.repTab = btn.dataset.f; S.limit = 60; renderAll(); window.scrollTo(0, 0); return; }
+  if (act === 'prPreset'){ S.prPreset = btn.dataset.f; S.limit = 60; renderAll(); return; }
   if (act === 'gradeF'){ S.gradeF = btn.dataset.f; S.limit = 60; renderAll(); return; }
   if (act === 'moreRep'){ S.limit += 60; renderAll(); return; }
   if (act === 'copyGroup'){ copyText(groupText(btn.dataset.f)); return; }
@@ -1557,6 +1638,12 @@ $('main').addEventListener('change', function(e){
   else if (s === 'maxEarly'){ if (!isOwner()) return; S.set.maxEarly = Math.max(0, parseInt(t.value, 10) || 0); saveSettings(); toast('اتحفظ'); }
   else if (s === 'minLate'){ if (!isOwner()) return; S.set.minLate = Math.max(0, parseFloat(t.value) || 0); saveSettings(); renderAll(); }
   else if (s === 'day'){ if (t.value){ S.day = t.value; renderAll(); } }
+  else if (s === 'prFrom' || s === 'prTo'){ if (t.value){ S[s] = t.value; renderAll(); } }
+  else if (s === 'costOf'){
+    if (!isOwner()) return;
+    var cc = findC(t.dataset.id), v = parseFloat(t.value);
+    if (cc && v > 0){ cc.cost = round2(v); saveContract(cc); toast('اتحفظ سعر الشرا لـ ' + cc.name); safeRender(); }
+  }
   else if (s === 'bday'){ if (t.value){ S.bday = t.value; S.confirm = null; renderAll(); } }
   else if (s === 'openBal'){ if (!isOwner()) return; S.set.openBal = Math.max(0, parseFloat(t.value) || 0); saveSettings(); renderAll(); }
 });
