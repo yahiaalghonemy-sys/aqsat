@@ -1,0 +1,24 @@
+    // ===== الدرج: البيع الكاش والمصروفات وتقفيل اليوم =====
+    function drwStaff() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/staff/$(request.auth.token.email.lower()))
+        && get(/databases/$(database)/documents/staff/$(request.auth.token.email.lower())).data.active != false;
+    }
+    function drwOwner() {
+      return drwStaff()
+        && get(/databases/$(database)/documents/staff/$(request.auth.token.email.lower())).data.role == 'owner';
+    }
+    match /cashSales/{id} {
+      allow read: if drwStaff();
+      allow create: if drwStaff() && request.resource.data.byId == request.auth.token.email.lower();
+      allow update, delete: if drwOwner();
+    }
+    match /expenses/{id} {
+      allow read: if drwStaff();
+      allow create: if drwStaff() && request.resource.data.byId == request.auth.token.email.lower();
+      allow update, delete: if drwOwner();
+    }
+    match /drawer/{day} {
+      allow read: if drwStaff();
+      allow write: if drwOwner();
+    }
