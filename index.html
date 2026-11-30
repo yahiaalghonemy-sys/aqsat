@@ -142,6 +142,24 @@ details[open]>summary::after{content:"︿"}
 .mbar .got{position:absolute;inset-block:3px;inset-inline-start:0;background:var(--good);border-radius:4px}
 .mbar b{text-align:end}
 .grade{font-weight:800}
+.big{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px}
+.big .k{border-radius:16px;padding:14px;color:#fff;min-height:96px;display:flex;flex-direction:column;justify-content:space-between}
+.big .k span{font-size:.85rem;font-weight:700;opacity:.92}
+.big .k b{font-size:1.55rem;line-height:1.2}
+.big .k small{font-size:.78rem;opacity:.88}
+.k.blue{background:linear-gradient(135deg,#1d4ed8,#0b63ce)} .k.red{background:linear-gradient(135deg,#dc2626,#b91c1c)}
+.k.green{background:linear-gradient(135deg,#059669,#047857)} .k.violet{background:linear-gradient(135deg,#7c3aed,#6d28d9)}
+.donut{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.donut .ring{width:132px;height:132px;border-radius:50%;display:grid;place-items:center;flex:0 0 auto}
+.donut .ring i{width:84px;height:84px;border-radius:50%;background:var(--card);display:grid;place-items:center;font-style:normal;font-weight:800}
+.legend{flex:1;min-width:140px}
+.legend div{display:flex;align-items:center;gap:8px;padding:4px 0;font-size:.9rem}
+.legend s{width:12px;height:12px;border-radius:3px;display:inline-block;text-decoration:none}
+.legend b{margin-inline-start:auto}
+.cols{display:flex;align-items:flex-end;gap:8px;height:150px;padding-top:6px}
+.cols .c{flex:1;display:flex;flex-direction:column;align-items:center;gap:4px;height:100%;justify-content:flex-end;font-size:.72rem;color:var(--muted)}
+.cols .pair{display:flex;gap:3px;align-items:flex-end;width:100%;justify-content:center;flex:1}
+.cols .pair i{width:42%;border-radius:4px 4px 0 0;display:block}
 .rep-row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .rep-row:last-child{border-bottom:0}
 </style>
@@ -1121,6 +1139,45 @@ function monthsBack(n){
   for (var i = n - 1; i >= 0; i--){ var d = new Date(t.getFullYear(), t.getMonth() - i, 1); out.push({ y: d.getFullYear(), m: d.getMonth() }); }
   return out;
 }
+function monthlyData(rows, n){
+  var collected = {};
+  S.pays.forEach(function(p){ var key = String(p.date || '').slice(0, 7); collected[key] = (collected[key] || 0) + (+p.amount || 0); });
+  return monthsBack(n).map(function(x){
+    var due = 0; rows.forEach(function(r){ due += monthDue(r.c, r.k, x.y, x.m); });
+    return { label: MONTHS[x.m] + ' ' + String(x.y).slice(2), short: MONTHS[x.m].slice(0, 3), due: due, got: collected[x.y + '-' + pad(x.m + 1)] || 0 };
+  });
+}
+var ST_COLORS = [['منتظم', '#10b981'], ['متأخر شهر', '#f59e0b'], ['متعثر', '#ef4444'], ['مستأذن', '#3b82f6'], ['خلصان', '#64748b'], ['اتقفل بتسوية', '#94a3b8']];
+function dashHtml(rows){
+  var t = iso(today0()), ym = t.slice(0, 7), out = 0, work = 0, late = 0, lateN = 0, perm = 0;
+  var cnt = {}; ST_COLORS.forEach(function(x){ cnt[x[0]] = 0; });
+  rows.forEach(function(r){
+    var k = r.k; if (cnt[k.status] !== undefined) cnt[k.status]++;
+    if (WORK[k.status]){ work++; out += k.rem; }
+    if (k.status === 'متأخر شهر' || k.status === 'متعثر'){ lateN++; late += k.late; }
+    if (k.status === 'مستأذن') perm++;
+  });
+  var md = monthlyData(rows, 6), cur = md[md.length - 1];
+  var todayInst = 0, todayN = 0, todaySale = 0, monSale = 0, monExp = 0;
+  S.pays.forEach(function(p){ if (p.date === t){ todayInst += +p.amount || 0; todayN++; } });
+  S.cash.forEach(function(x){ if (x.date === t) todaySale += +x.amount || 0; if (String(x.date).slice(0, 7) === ym) monSale += +x.amount || 0; });
+  S.exps.forEach(function(x){ if (String(x.date).slice(0, 7) === ym) monExp += +x.amount || 0; });
+  var h = '<div class="big">' +
+    '<div class="k blue"><span>فلوس برّه عند العملاء</span><b>' + fmt(out) + '</b><small>على ' + work + ' عقد شغّال</small></div>' +
+    '<div class="k red"><span>متأخرات لازم تتلم</span><b>' + fmt(late) + '</b><small>عند ' + lateN + ' عميل' + (perm ? ' · ' + perm + ' مستأذن' : '') + '</small></div>' +
+    '<div class="k green"><span>اتحصّل الشهر ده</span><b>' + fmt(cur.got) + '</b><small>من ' + fmt(cur.due) + ' مستحق · ' + (cur.due ? Math.round(cur.got / cur.due * 100) : 0) + '%</small></div>' +
+    '<div class="k violet"><span>دخل النهارده</span><b>' + fmt(todayInst + todaySale) + '</b><small>أقساط ' + fmt(todayInst) + ' (' + todayN + ') · كاش ' + fmt(todaySale) + '</small></div></div>';
+  h += '<div class="tiles"><div class="tile late"><span>عملاء متأخرين</span><b>' + lateN + '</b></div><div class="tile"><span>مبيعات كاش الشهر</span><b>' + fmt(monSale) + '</b></div><div class="tile"><span>مصروفات الشهر</span><b>' + fmt(monExp) + '</b></div></div>';
+  var max = 1; md.forEach(function(d){ max = Math.max(max, d.due, d.got); });
+  h += '<div class="card"><h2>التحصيل شهر بشهر</h2><p class="sub" style="margin-top:0">الرمادي المستحق، والأخضر اللي اتحصّل فعلاً</p><div class="cols">' + md.map(function(d){
+    return '<div class="c"><div class="pair"><i style="height:' + (d.due / max * 100) + '%;background:var(--muted);opacity:.35"></i><i style="height:' + (d.got / max * 100) + '%;background:var(--good)"></i></div><span>' + d.short + '</span></div>';
+  }).join('') + '</div></div>';
+  var total = rows.length || 1, acc = 0, stops = [];
+  ST_COLORS.forEach(function(x){ var a = acc / total * 360, b = (acc + cnt[x[0]]) / total * 360; if (cnt[x[0]]) stops.push(x[1] + ' ' + a + 'deg ' + b + 'deg'); acc += cnt[x[0]]; });
+  h += '<div class="card"><h2>حالة العقود</h2><div class="donut"><div class="ring" style="background:conic-gradient(' + (stops.join(',') || 'var(--line) 0 360deg') + ')"><i>' + rows.length + '</i></div><div class="legend">' +
+    ST_COLORS.filter(function(x){ return cnt[x[0]]; }).map(function(x){ return '<div><s style="background:' + x[1] + '"></s>' + x[0] + '<b>' + cnt[x[0]] + '</b></div>'; }).join('') + '</div></div></div>';
+  return h;
+}
 function renderRep(){
   var h = tabs('rep');
   if (S.mode === 'pending') return h + '<p class="loading">جاري التحميل...</p>';
@@ -1129,18 +1186,13 @@ function renderRep(){
     if (k.settled){ var sp = payList(c).filter(function(p){ return p.type === 'تسوية'; }).map(function(p){ return p.date; }).sort(); k.lastSettle = sp[sp.length - 1]; }
     return { c: c, k: k };
   });
-  var tab = S.repTab || 'month';
-  var tl = [['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء']];
+  var tab = S.repTab || 'dash';
+  var tl = [['dash', 'لوحة التحكم'], ['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء']];
   h += '<div class="filters">' + tl.map(function(t){ return '<button type="button" data-act="repTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
 
+  if (tab === 'dash') h += dashHtml(rows);
   if (tab === 'month'){
-    var ms = monthsBack(12), collected = {};
-    S.pays.forEach(function(p){ var key = String(p.date || '').slice(0, 7); collected[key] = (collected[key] || 0) + (+p.amount || 0); });
-    var data = ms.map(function(x){
-      var due = 0; rows.forEach(function(r){ due += monthDue(r.c, r.k, x.y, x.m); });
-      var key = x.y + '-' + pad(x.m + 1);
-      return { label: MONTHS[x.m] + ' ' + String(x.y).slice(2), due: due, got: collected[key] || 0 };
-    });
+    var data = monthlyData(rows, 12);
     var cur = data[data.length - 1], max = 1;
     data.forEach(function(d){ max = Math.max(max, d.due, d.got); });
     h += '<div class="tiles"><div class="tile"><span>مستحق الشهر ده</span><b>' + fmt(cur.due) + '</b></div><div class="tile"><span>اتحصّل</span><b>' + fmt(cur.got) + '</b></div>' +
