@@ -797,7 +797,8 @@ function renderList(){
   }
   if (isOwner()) h += '<div class="card settings" style="margin-top:14px"><h2>الإعدادات</h2>' +
     '<label for="shop" class="lbl">اسم المحل</label><input id="shop" data-s="shop" type="text" value="' + esc(S.set.shop) + '">' +
-    '<label for="minlate" class="lbl" style="display:block;margin-top:10px">أقل مبلغ يتحسب تأخير (جنيه)</label><input id="minlate" data-s="minLate" type="number" inputmode="numeric" value="' + esc(S.set.minLate) + '"></div>';
+    '<label for="minlate" class="lbl" style="display:block;margin-top:10px">أقل مبلغ يتحسب تأخير (جنيه)</label><input id="minlate" data-s="minLate" type="number" inputmode="numeric" value="' + esc(S.set.minLate) + '">' +
+    '<label for="maxearly" class="lbl" style="display:block;margin-top:10px">أقصى مدة للسداد المبكر (شهور من البيع)</label><input id="maxearly" data-s="maxEarly" type="number" inputmode="numeric" value="' + esc(S.set.maxEarly || 3) + '"></div>';
   return h;
 }
 
@@ -896,6 +897,16 @@ function renderDetail(c){
       (k.extras ? '<div class="field" style="margin:0"><label for="pay-extra">منها للإضافات</label><input id="pay-extra" type="number" inputmode="decimal" min="0" step="any" value="0"></div>' : '') +
       '<div class="field wide" style="margin:0"><label for="pay-note">ملاحظة (اختياري)</label><input id="pay-note" type="text"></div></div>' +
       '<button type="button" class="btn primary block" style="margin-bottom:0" data-act="addPay">سجّل الدفعة</button></div>';
+  }
+  if (isOwner() && !k.settled && k.rem > 0){
+    var since = c.sold ? Math.max(0, monthsFull(pd(c.sold), today0())) : null, maxM = +S.set.maxEarly || 3;
+    var ok = since !== null && since <= maxM;
+    h += '<div class="card"><details' + (S.earlyOpen === c.n ? ' open' : '') + '><summary>سداد مبكر (قفل الحساب)</summary>' +
+      '<div class="rep-row" style="margin-top:8px"><span>بقاله من يوم ما اشترى</span><b>' + (since === null ? '-' : since + ' شهر') + '</b></div>' +
+      '<div class="rep-row"><span>أقصى مدة مسموحة</span><b>' + maxM + ' شهور</b></div>' +
+      '<div class="rep-row"><span>ينفع يقفل؟</span><b style="color:' + (ok ? 'var(--good)' : 'var(--bad)') + '">' + (since === null ? 'تاريخ البيع مش متسجل' : ok ? '✓ ينفع' : '✗ عدّى المدة') + '</b></div>' +
+      '<div class="field" style="margin:12px 0 0"><label for="early-pct">النسبة % (اكتبها بإيدك: 10 يعني الباقي من الكاش + 10%)</label><input id="early-pct" type="number" inputmode="decimal" min="0" step="any" value="' + esc(S.earlyPct && S.earlyPct[c.n] !== undefined ? S.earlyPct[c.n] : '') + '"></div>' +
+      '<div id="early-out">' + earlyHtml(c, k) + '</div></details></div>';
   }
   h += '<div class="card"><h2>الدفعات</h2>';
   if (S.justPaid && c.phone){
@@ -1194,6 +1205,28 @@ function groupText(key){
   return (key === 'g2' ? 'متأخرين شهرين وأكتر' : 'متأخرين شهر') + ' - ' + S.set.shop + ' (' + g.length + ')\n' +
     g.map(function(r){ return r.c.name + ' (#' + r.c.n + ')' + (r.c.phone ? ' - ' + r.c.phone : '') + ' - ' + fmt(r.k.late) + ' جنيه (' + monthsTxt(r.k.lm) + ')'; }).join('\n');
 }
+function earlyCalc(c, k){
+  var raw = S.earlyPct && S.earlyPct[c.n], pct = parseFloat(raw);
+  var cashRem = Math.max(0, (+c.cash || 0) - (+c.down || 0)), extraRem = Math.max(0, (k.extras || 0) - (k.extrasPaid || 0));
+  if (!(pct >= 0) || raw === '') return { cashRem: cashRem, extraRem: extraRem, none: true };
+  var factor = pct >= 100 ? pct / 100 : 1 + pct / 100;
+  var after = Math.round(cashRem * factor), need = Math.max(0, after - k.instPaid + extraRem);
+  return { cashRem: cashRem, extraRem: extraRem, factor: factor, after: after, need: need, save: round2(k.rem - need) };
+}
+function earlyHtml(c, k){
+  var e = earlyCalc(c, k);
+  var h = '<div class="rep-row"><span>الباقي من الكاش</span><b>' + fmt(e.cashRem) + '</b></div>';
+  if (e.none) return h + '<p class="sub" style="margin:8px 0 0">اكتب النسبة عشان يتحسب المطلوب.</p>';
+  h += '<div class="rep-row"><span>بعد النسبة (× ' + Math.round(e.factor * 100) + '%)</span><b>' + fmt(e.after) + '</b></div>' +
+    '<div class="rep-row"><span>− اللي دفعه من الأقساط</span><b>' + fmt(k.instPaid) + '</b></div>' +
+    (e.extraRem ? '<div class="rep-row"><span>+ الباقي من الإضافات</span><b>' + fmt(e.extraRem) + '</b></div>' : '') +
+    '<div class="rep-row" style="font-size:1.15rem"><span><b>المطلوب منه عشان يقفل</b></span><b style="color:var(--good)">' + fmt(e.need) + '</b></div>' +
+    '<div class="rep-row"><span>الباقي عليه لو كمّل بالقسط</span><b>' + fmt(k.rem) + '</b></div>' +
+    '<div class="rep-row"><span>هيوفّر</span><b>' + fmt(e.save) + '</b></div>' +
+    '<button type="button" class="btn small primary" style="margin-top:10px" data-act="useEarly">سجّل التسوية بالمبلغ ده</button>' +
+    '<p class="sub" style="margin:8px 0 0">الزرار بيحط المبلغ في «تسجيل دفعة» ونوعها «تسوية». راجعها ودوس «سجّل الدفعة»، والعقد هيتقفل.</p>';
+  return h;
+}
 function renderAll(){
   var main = $('main'), title = $('title'), back = $('back'), who = $('who'), c = null;
   back.hidden = S.view === 'list' || S.view === 'day' || S.view === 'box' || S.view === 'rep' || S.view === 'staff' || !S.user;
@@ -1433,6 +1466,11 @@ $('main').addEventListener('click', function(e){
     if (S.confirm !== 'rotTok'){ S.confirm = 'rotTok'; renderAll(); return; }
     if (c.token) FB.delDoc('portal/' + c.token).catch(function(){});
     c.token = newToken(); S.confirm = null; saveContract(c); renderAll(); toast('اتعمل كود جديد. اطبع الكارت تاني.');
+  } else if (act === 'useEarly'){
+    if (!isOwner()) return;
+    var e2 = earlyCalc(c, calc(c)); if (e2.none) return;
+    var pa = $('pay-amt'), pt = $('pay-type');
+    if (pa && pt){ pa.value = e2.need; pt.value = 'تسوية'; pa.scrollIntoView({ behavior: 'smooth', block: 'center' }); toast('اتحط المبلغ. راجعه ودوس سجّل الدفعة'); }
   } else if (act === 'copyStmt'){ copyText(statementText(c));
   } else if (act === 'delC'){
     if (!isOwner()) return;
@@ -1443,6 +1481,11 @@ $('main').addEventListener('click', function(e){
 $('main').addEventListener('input', function(e){
   var t = e.target;
   if (t.dataset.s === 'q'){ S.q = t.value; S.limit = 60; var cl = $('clist'); if (cl) cl.innerHTML = listHtml(); return; }
+  if (t.id === 'early-pct'){
+    var ce = findC(S.curId); if (!ce) return;
+    S.earlyPct = S.earlyPct || {}; S.earlyPct[ce.n] = t.value; S.earlyOpen = ce.n;
+    var eo = $('early-out'); if (eo) eo.innerHTML = earlyHtml(ce, calc(ce)); return;
+  }
   var f = t.dataset.d;
   if (!f || !S.draft) return;
   S.draft[f] = t.value;
@@ -1459,6 +1502,7 @@ $('main').addEventListener('change', function(e){
   if (s === 'impfile'){ var f = t.files && t.files[0]; if (!f) return; var r = new FileReader(); r.onload = function(){ runImport(String(r.result)); }; r.onerror = function(){ toast('مقدرتش أقرا الملف.'); }; r.readAsText(f, 'utf-8'); return; }
   if (s === 'cat'){ S.cat = t.value; S.limit = 60; renderAll(); }
   else if (s === 'shop'){ if (!isOwner()) return; S.set.shop = t.value.trim() || 'محل الموبايلات'; saveSettings(); toast('اتحفظ'); }
+  else if (s === 'maxEarly'){ if (!isOwner()) return; S.set.maxEarly = Math.max(0, parseInt(t.value, 10) || 0); saveSettings(); toast('اتحفظ'); }
   else if (s === 'minLate'){ if (!isOwner()) return; S.set.minLate = Math.max(0, parseFloat(t.value) || 0); saveSettings(); renderAll(); }
   else if (s === 'day'){ if (t.value){ S.day = t.value; renderAll(); } }
   else if (s === 'bday'){ if (t.value){ S.bday = t.value; S.confirm = null; renderAll(); } }
