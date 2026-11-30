@@ -255,19 +255,37 @@ function calc(c){
   var cov = 0; while (cov < K && cum[cov + 1] <= AC + 1e-9 && A[cov] > 0) cov++;
   var cur = K ? A[Math.min(cov, K - 1)] : 0;
   var next = (settled || rem <= 0 || cov + 1 > K || !bg) ? null : edate(bg, cov);
-  var days = 0;
-  if (late > minLate && bg) days = Math.max(0, Math.round((today - edate(bg, Math.min(K, cov + 1) - 1)) / 86400000));
+  var days = 0, lm = 0;
+  if (late > minLate && bg){
+    var due = edate(bg, Math.min(K, cov + 1) - 1);
+    days = Math.max(0, Math.round((today - due) / 86400000));
+    lm = lateMonths(due, today);
+  }
   var status;
   if (!c.sold || isNaN(pd(c.sold))) status = 'تاريخ البيع غلط';
   else if (pd(c.sold) > today) status = 'تاريخ البيع في المستقبل';
   else if (settled) status = 'اتقفل بتسوية';
   else if (rem <= 0) status = 'خلصان';
   else if (late <= minLate) status = AO ? 'مستأذن' : 'منتظم';
-  else status = late < cur * 1.5 ? 'متأخر شهر' : 'متعثر';
+  else status = lm <= 1 ? 'متأخر شهر' : 'متعثر';
   var last = null; pays.forEach(function(p){ if (!last || p.date > last) last = p.date; });
   var pct = total > 0 ? Math.max(0, Math.min(100, Math.round(AC / total * 100))) : 100;
-  return { L: cur, A: A, cum: cum, bg: bg, paid: Y, instPaid: AC, rem: rem, late: late, next: next, days: days, status: status,
+  return { L: cur, A: A, cum: cum, bg: bg, paid: Y, instPaid: AC, rem: rem, late: late, next: next, days: days, lm: lm, status: status,
            X: X, AO: AO, cov: cov, last: last, extras: AA, settled: settled, pct: pct, extrasPaid: AB };
+}
+/* late duration in months: any day into a month counts as a whole month (63 days = 3 months) */
+function lateMonths(due, today){
+  if (!(today > due)) return 0;
+  var m = monthsFull(due, today);
+  if (edate(due, m) < today) m++;
+  return Math.max(1, m);
+}
+function monthsTxt(n){
+  if (!n) return '';
+  if (n === 1) return 'شهر';
+  if (n === 2) return 'شهرين';
+  if (n <= 10) return n + ' شهور';
+  return n + ' شهر';
 }
 function payList(c){ return c.pays || S.payMap[c.n] || []; }
 function rebuildPayMap(){
@@ -310,7 +328,7 @@ function receiptText(c, p){
 function lateText(c){
   var k = calc(c);
   return 'السلام عليكم يا ' + c.name + '، تذكير من ' + S.set.shop + ': متأخر عليك ' + fmt(k.late) + ' جنيه' +
-    (c.device ? ' على جهاز ' + c.device : '') + (k.days ? ' (' + k.days + ' يوم)' : '') + '. يرجى السداد في أقرب وقت. شكرًا.';
+    (c.device ? ' على جهاز ' + c.device : '') + (k.lm ? ' (من ' + monthsTxt(k.lm) + ')' : '') + '. يرجى السداد في أقرب وقت. شكرًا.';
 }
 function statementText(c){
   var k = calc(c), s = schedule(c, k);
@@ -615,7 +633,7 @@ function cardClass(st){
 function cCard(c, k){
   var foot;
   if (k.status === 'خلصان' || k.status === 'اتقفل بتسوية') foot = '<span>خلّص كل الأقساط</span>';
-  else if (k.late > S.set.minLate) foot = '<span>متأخر ' + fmt(k.late) + ' جنيه</span><span>' + (k.days ? k.days + ' يوم' : '') + '</span>';
+  else if (k.late > S.set.minLate) foot = '<span>متأخر ' + fmt(k.late) + ' جنيه</span><span>' + (k.lm ? monthsTxt(k.lm) : '') + '</span>';
   else foot = '<span>المتبقي ' + fmt(k.rem) + ' جنيه</span><span>' + (k.next ? 'القسط الجاي ' + fmtDate(k.next) : '') + '</span>';
   return '<button type="button" class="card c-card ' + cardClass(k.status) + '" data-act="open" data-id="' + c.n + '">' +
     '<div class="c-top"><b>' + esc(c.name) + '</b>' + chipFor(k.status) + '</div>' +
@@ -656,7 +674,7 @@ function lateListText(){
   return S.contracts.map(function(c){ return { c: c, k: calc(c) }; })
     .filter(function(r){ return r.k.status === 'متأخر شهر' || r.k.status === 'متعثر'; })
     .sort(function(a, b){ return b.k.late - a.k.late; })
-    .map(function(r){ return r.c.name + ' (#' + r.c.n + ')' + (r.c.phone ? ' - ' + r.c.phone : '') + ' - متأخر ' + fmt(r.k.late) + ' جنيه' + (r.k.days ? ' (' + r.k.days + ' يوم)' : ''); })
+    .map(function(r){ return r.c.name + ' (#' + r.c.n + ')' + (r.c.phone ? ' - ' + r.c.phone : '') + ' - متأخر ' + fmt(r.k.late) + ' جنيه' + (r.k.lm ? ' (' + monthsTxt(r.k.lm) + ')' : ''); })
     .join('\n');
 }
 function tabs(cur){
@@ -688,7 +706,7 @@ function meCard(c){
   var k = calc(c), rows = schedule(c, k);
   var h = '<div class="card"><div class="c-top"><h2 style="margin:0">' + esc(c.name) + '</h2>' + chipFor(k.status) + '</div>' +
     '<div class="c-sub">عقد #' + c.n + (c.device ? ' · ' + esc(c.device) : '') + '</div><div class="bar"><i style="width:' + k.pct + '%"></i></div>';
-  if (k.late > S.set.minLate) h += '<div class="late-box">متأخر ' + fmt(k.late) + ' جنيه' + (k.days ? ' من ' + k.days + ' يوم' : '') + '</div>';
+  if (k.late > S.set.minLate) h += '<div class="late-box">متأخر ' + fmt(k.late) + ' جنيه' + (k.lm ? ' من ' + monthsTxt(k.lm) : '') + '</div>';
   h += '<div class="kv"><div><span>إجمالي القسط</span><b>' + fmt(c.total) + '</b></div>' +
     '<div><span>خطة الأقساط (' + c.months + ' شهر)</span><b dir="ltr" style="unicode-bidi:plaintext">' + planText(c) + '</b></div>' +
     '<div><span>اتدفع</span><b>' + fmt(k.paid) + '</b></div><div><span>الباقي</span><b>' + fmt(k.rem) + '</b></div>' +
@@ -812,7 +830,7 @@ function renderDetail(c){
   var h = '<div class="card"><div class="c-top"><h2 style="margin:0">' + esc(c.name) + '</h2>' + chipFor(k.status) + '</div>' +
     '<div class="c-sub">عقد #' + c.n + (c.device ? ' · ' + esc(c.device) : '') + (c.phone ? ' · <a href="tel:' + esc(c.phone) + '" dir="ltr">' + esc(c.phone) + '</a>' : '') + '</div>' +
     '<div class="bar"><i style="width:' + k.pct + '%"></i></div>';
-  if (isLate) h += '<div class="late-box">متأخر ' + fmt(k.late) + ' جنيه' + (k.days ? ' من ' + k.days + ' يوم' : '') + '</div>';
+  if (isLate) h += '<div class="late-box">متأخر ' + fmt(k.late) + ' جنيه' + (k.lm ? ' من ' + monthsTxt(k.lm) : '') + '</div>';
   if (k.status === 'مستأذن') h += '<p class="note">العميل واخد إذن في القسط الحالي.</p>';
   if (k.status === 'اتقفل بتسوية') h += '<p class="note">العقد اتقفل بتسوية.</p>';
   h += '<div class="kv">' +
