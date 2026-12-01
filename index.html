@@ -1431,7 +1431,9 @@ function profitHtml(rows){
     '<div class="rep-row" style="font-size:1.05rem"><span><b>صافي بعد المصاريف</b></span><b>' + fmt(Math.round(netExp)) + '</b></div>' +
     (Object.keys(expBy).length ? '<details style="margin-top:8px"><summary>المصاريف حسب البند</summary>' + Object.keys(expBy).map(function(k2){ return row(esc(k2), expBy[k2]); }).join('') + '</details>' : '') + '</div>';
   // zakat years
-  h += '<div class="card"><h2>الزكاة</h2><p class="sub" style="margin-top:0">مبلغ زكاة السنة بيتكتب مرة، وكل اللي بيطلع منه يتسجل مصروف من الدرج بند «زكاة» أو حركة «زكاة» من الخزنة. في الجرد بيتخصم مبلغ السنة كله (اللي اتصرف + الباقي) من ربح الفترة اللي اتحدد فيها.</p>';
+  h += '<div class="card"><h2>الزكاة</h2><p class="sub" style="margin-top:0">مبلغ زكاة السنة بيتكتب مرة، وكل اللي بيطلع منه يتسجل مصروف من الدرج بند «زكاة» أو حركة «زكاة» من الخزنة. في الجرد بيتخصم مبلغ السنة كله (اللي اتصرف + الباقي) من ربح الفترة اللي اتحدد فيها. زكاة الأمانات (فلوس الناس) منفصلة في تبويب الخزنة ومش بتدخل هنا.</p>';
+  var tOwe = 0; trustAccounts().forEach(function(r){ tOwe += Math.max(0, r.left); });
+  if (tOwe) h += row('زكاة أمانات لسه عليك (مش من الربح)', tOwe);
   var ys = zakatYears();
   if (ys.length) h += ys.slice().reverse().map(function(z){
     var st = zakatStatus(z);
@@ -1558,7 +1560,20 @@ var MOVE_KINDS = [
   ['cap', 'رأس مال داخل', 'in'], ['own', 'سحب لصاحب المحل', 'out'], ['exp', 'مصروف من الخزنة', 'out'], ['zak', 'زكاة', 'out'],
   ['sw', 'نقل فلوس بين الخزنة والتحويلات', 'move'], ['oin', 'فلوس داخلة (أخرى)', 'in'], ['oout', 'فلوس خارجة (أخرى)', 'out']
 ];
-function kindOf(k){ for (var i = 0; i < MOVE_KINDS.length; i++) if (MOVE_KINDS[i][0] === k) return MOVE_KINDS[i]; return [k, k, 'out']; }
+// zakat money other people hand to the owner to distribute for them: a debt on the shop until it is all paid out, never part of the profit
+var TRUST_KINDS = [['tin', 'زكاة أمانة داخلة', 'in'], ['tout', 'صرف من زكاة أمانة', 'out']];
+function trustAccounts(){
+  var by = {};
+  S.moves.forEach(function(m){
+    if (m.kind !== 'tin' && m.kind !== 'tout') return;
+    var key = normName(m.person), r = by[key] || (by[key] = { name: m.person, got: 0, out: 0, rows: [] });
+    if (m.kind === 'tin') r.got += +m.amount || 0; else r.out += +m.amount || 0;
+    r.rows.push(m);
+  });
+  return Object.keys(by).map(function(k){ var r = by[k]; r.left = round2(r.got - r.out); r.rows.sort(function(a, b){ return a.date < b.date ? 1 : -1; }); return r; })
+    .sort(function(a, b){ return b.left - a.left; });
+}
+function kindOf(k){ var all = MOVE_KINDS.concat(TRUST_KINDS); for (var i = 0; i < all.length; i++) if (all[i][0] === k) return all[i]; return [k, k, 'out']; }
 function acctOpen(a){ var o = (S.set.acctOpen || {})[a] || {}; return { amount: +o.amount || 0, date: o.date || '2000-01-01' }; }
 function acctLedger(a){
   // every movement on one account, oldest first: {date, amt(+/-), label, by}
@@ -1573,6 +1588,7 @@ function acctLedger(a){
     if (!since(m.date)) return;
     var amt = +m.amount || 0, kd = kindOf(m.kind), lbl = kd[1] + (m.note ? ' · ' + m.note : '');
     if (m.kind === 'sup'){ var sp = supById(m.sup); lbl = 'دفعة لتاجر · ' + (sp ? sp.name : ''); }
+    if (m.person) lbl = kd[1] + ' · ' + m.person + (m.note ? ' · ' + m.note : '');
     if (m.from === a) L.push({ date: m.date, amt: -amt, label: lbl, by: m.by, mid: m.id });
     if (m.to === a) L.push({ date: m.date, amt: amt, label: lbl, by: m.by, mid: m.id });
   });
@@ -1602,7 +1618,7 @@ function moneyPair(prefix){
 function renderSafe(){
   var h = tabs('safe'), own = isOwner(), tab = S.safeTab || 'safe';
   if (S.safeErr) h += '<p class="note" style="color:var(--bad)">قاعدة البيانات رافضة الخزنة. ' + (own ? 'لازم تضيف قواعد الحماية الجديدة في Firebase (Firestore ← Rules).' : 'بلّغ صاحب المحل.') + '</p>';
-  h += '<div class="filters">' + [['safe', 'الخزنة والتحويلات'], ['xrev', 'مراجعة التحويلات'], ['sup', 'التجار']].filter(function(t){ return own || t[0] !== 'xrev'; }).map(function(t){
+  h += '<div class="filters">' + [['safe', 'الخزنة والتحويلات'], ['xrev', 'مراجعة التحويلات'], ['sup', 'التجار'], ['trust', 'زكاة الأمانات']].filter(function(t){ return own || t[0] !== 'xrev'; }).map(function(t){
     return '<button type="button" data-act="safeTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
   if (tab === 'safe'){
     if (own){
@@ -1648,6 +1664,27 @@ function renderSafe(){
     h += '<div class="card"><h2>مطابقة الرصيد</h2>' + row('الرصيد المفروض آخر اليوم', bal) +
       '<div class="field" style="margin-top:8px"><label for="x-actual">الرصيد الحقيقي على الموبايل</label><input id="x-actual" data-s="xactual" type="number" inputmode="decimal" value="' + (actual !== undefined ? esc(actual) : '') + '"></div>' +
       (actual !== undefined ? '<div class="rep-row"><span>' + (actual - bal < 0 ? 'ناقص' : actual - bal > 0 ? 'زيادة' : 'مظبوط') + '</span><b style="color:' + (Math.abs(actual - bal) < 1 ? 'var(--good)' : 'var(--bad)') + '">' + fmt(Math.abs(round2(actual - bal))) + '</b></div>' : '') + '</div>';
+  }
+  if (tab === 'trust'){
+    var ta = trustAccounts(), owe = 0; ta.forEach(function(r){ owe += Math.max(0, r.left); });
+    h += '<p class="note" style="margin-top:0">فلوس زكاة بيديها ناس لصاحب المحل عشان يطلّعها عنهم. منفصلة عن زكاة المحل، ومش بتدخل في الربح. بتفضل دين على المحل لحد ما تطلع كلها.</p>';
+    if (own) h += '<div class="tiles" style="grid-template-columns:1fr 1fr"><div class="tile late"><span>لسه علينا نطلّعه</span><b>' + fmt(owe) + '</b></div><div class="tile"><span>عدد الأشخاص</span><b>' + ta.filter(function(r){ return r.left > 0.5; }).length + '</b></div></div>';
+    h += '<datalist id="trust-names">' + ta.map(function(r){ return '<option value="' + esc(r.name) + '">'; }).join('') + '</datalist>';
+    h += '<div class="card"><h2>تسجيل</h2><div class="pay-form">' +
+      '<div class="field" style="margin:0"><label for="tr-kind">العملية</label><select id="tr-kind"><option value="tin">استلام زكاة من شخص</option><option value="tout">صرف من زكاته</option></select></div>' +
+      '<div class="field" style="margin:0"><label for="tr-person">اسم الشخص</label><input id="tr-person" type="text" list="trust-names"></div>' +
+      '<div class="field" style="margin:0"><label for="tr-amt">المبلغ</label><input id="tr-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
+      '<div class="field" style="margin:0"><label for="tr-acct">في / من</label><select id="tr-acct"><option value="safe">الخزنة (كاش)</option><option value="xfer">التحويلات</option></select></div>' +
+      '<div class="field" style="margin:0"><label for="tr-date">التاريخ</label><input id="tr-date" type="date" value="' + iso(today0()) + '"></div>' +
+      '<div class="field" style="margin:0"><label for="tr-note">ملاحظة (اتصرفت لمين مثلاً)</label><input id="tr-note" type="text"></div></div>' +
+      '<button type="button" class="btn primary block" style="margin-bottom:0" data-act="addTrust">تسجيل</button></div>';
+    if (own) h += ta.length ? ta.map(function(r){
+      return '<div class="card"><div class="c-top"><h2 style="margin:0">' + esc(r.name) + '</h2><b style="color:' + (r.left > 0.5 ? 'var(--bad)' : 'var(--good)') + '">' + (r.left > 0.5 ? 'باقي ' + fmt(r.left) : 'اتطلعت كلها') + '</b></div>' +
+        row('استلمنا', r.got) + row('اتصرف', r.out) +
+        '<details><summary>الحركات (' + r.rows.length + ')</summary><ul class="pay-list">' + r.rows.map(function(m){
+          return '<li><div class="pi"><b>' + (m.kind === 'tin' ? '+ ' : '− ') + fmt(m.amount) + '</b><small>' + (m.kind === 'tin' ? 'استلام' : 'صرف') + ' · ' + ACCT[m.kind === 'tin' ? m.to : m.from] + ' · ' + fmtISO(m.date) + (m.note ? ' · ' + esc(m.note) : '') + '</small></div>' + delBtn('delMove', m.id) + '</li>';
+        }).join('') + '</ul></details></div>';
+    }).join('') : '<p class="empty">لسه مفيش.</p>';
   }
   if (tab === 'sup'){
     var sp = S.supId && supById(S.supId);
@@ -1896,6 +1933,17 @@ $('main').addEventListener('click', function(e){
     var od = $('op-date').value; if (!od){ toast('اختار اليوم'); return; }
     S.set.acctOpen = { safe: { amount: round2(parseFloat($('op-safe').value) || 0), date: od }, xfer: { amount: round2(parseFloat($('op-xfer').value) || 0), date: od } };
     saveSettings(); renderAll(); toast('اتحفظ رصيد البداية'); return;
+  }
+  if (act === 'addTrust'){
+    var tk = $('tr-kind').value, tp = $('tr-person').value.trim(), tam = numIn('tr-amt'), tdt = $('tr-date').value, tac = $('tr-acct').value;
+    if (!tp){ toast('اكتب اسم الشخص'); return; }
+    if (!tam || !tdt){ toast('اكتب المبلغ والتاريخ'); return; }
+    var hit = trustAccounts().filter(function(r){ return normName(r.name) === normName(tp); })[0];
+    if (hit) tp = hit.name;
+    if (tk === 'tout' && (!hit || tam > hit.left + 0.5)){ toast(hit ? 'المبلغ أكبر من الباقي من زكاته (' + fmt(hit.left) + ')' : 'مفيش زكاة مستلمة من الشخص ده'); return; }
+    var tm = { id: uid(), date: tdt, kind: tk, person: tp, amount: tam, note: $('tr-note').value.trim(), by: S.user.name, byId: S.user.id };
+    if (tk === 'tin') tm.to = tac; else tm.from = tac;
+    S.moves.push(tm); FB.setDoc('safeMoves/' + tm.id, tm).catch(fail('مقدرتش أحفظ! اتأكد من النت.')); renderAll(); toast('اتسجل'); return;
   }
   if (act === 'addSup'){
     var sn = $('sup-name').value.trim(); if (!sn){ toast('اكتب اسم التاجر'); return; }
