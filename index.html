@@ -295,7 +295,9 @@ function calc(c){
   /* the permission only covers its own month; once the contract runs past its last month, nothing is excused */
   var AO = (Xraw > 0 && Xraw <= K && perms.some(function(p){ return p.inst === Xraw; })) ? 1 : 0;
   var BI = Math.max(0, X - AO);
-  var AB = Math.min(AA, Z + Math.max(0, Y - Z - cum[Math.min(BI, K)]));
+  /* extras are paid only by what was marked for them, or by money left over after every installment is paid.
+     (the Excel sheet moved any payment ahead of schedule onto the extras, so "paid from extras" moved up and down every month) */
+  var AB = Math.min(AA, Z + Math.max(0, Y - Z - (+c.total || 0)));
   var AC = Y - AB;
   var total = +c.total || 0;
   var rem = settled ? 0 : Math.max(0, total - AC) + AA - AB;
