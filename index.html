@@ -302,7 +302,9 @@ function calc(c){
   var late = settled ? 0 : Math.min(Math.max(0, total - AC), Math.max(0, cum[Math.min(BI, K)] - AC)) + (BI >= K ? AA - AB : 0);
   var cov = 0; while (cov < K && cum[cov + 1] <= AC + 1e-9 && A[cov] > 0) cov++;
   var cur = K ? A[Math.min(cov, K - 1)] : 0;
-  var next = (settled || rem <= 0 || cov + 1 > K || !bg) ? null : edate(bg, cov);
+  /* next = the next installment date that hasn't come yet (a partly-paid old installment shows up in the late amount, not here) */
+  var nx = Math.max(cov, X);
+  var next = (settled || rem <= 0 || nx + 1 > K || !bg) ? null : edate(bg, nx);
   var days = 0, lm = 0;
   if (late > minLate && bg){
     var due = edate(bg, Math.min(K, cov + 1) - 1);
