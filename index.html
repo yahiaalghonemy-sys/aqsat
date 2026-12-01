@@ -229,7 +229,8 @@ function monthsFull(a, b){
 var S = { contracts: [], pays: [], view: 'list', curId: null, filter: 'work', cat: 'all', q: '', draft: null, confirm: null,
           mode: 'pending', note: '', limit: 60, imp: null, justPaid: null, day: iso(today0()),
           set: { shop: 'محل الموبايلات', minLate: 50 }, staff: [], user: null, auth: 'wait', busy: false,
-          cash: [], exps: [], drawers: {}, bday: iso(today0()), boxErr: false };
+          cash: [], exps: [], drawers: {}, bday: iso(today0()), boxErr: false,
+          moves: [], sups: [], invs: [], xchecks: {}, safeErr: false, safeTab: 'safe', supId: null };
 function isOwner(){ return !!(S.user && S.user.role === 'owner'); }
 var FB = null, unsubs = [], writeTimers = {}, portalTimers = {}, needRender = false, setTimer = null;
 var dl = { save: function(o){
@@ -440,6 +441,7 @@ function resetData(){
   unsubs.forEach(function(f){ try { f(); } catch(e){} }); unsubs = [];
   S.contracts = []; S.pays = []; S.staff = []; S.payMap = {}; S.user = null; S.mode = 'pending'; S.note = '';
   S.cash = []; S.exps = []; S.drawers = {}; S.boxErr = false;
+  S.moves = []; S.sups = []; S.invs = []; S.xchecks = {}; S.safeErr = false;
 }
 function initAuth(){
   if (!window.FB){ S.auth = 'nofb'; renderAll(); return; }
@@ -508,6 +510,14 @@ function enterStaff(em, d){
   var boxErr = function(){ S.boxErr = true; safeRender(); };
   unsubs.push(FB.onCol('cashSales', syncArr('cash'), boxErr));
   unsubs.push(FB.onCol('expenses', syncArr('exps'), boxErr));
+  var safeErr = function(){ S.safeErr = true; safeRender(); };
+  unsubs.push(FB.onCol('safeMoves', syncArr('moves'), safeErr));
+  unsubs.push(FB.onCol('suppliers', syncArr('sups'), safeErr));
+  unsubs.push(FB.onCol('invoices', syncArr('invs'), safeErr));
+  unsubs.push(FB.onCol('xferChecks', function(changes){
+    changes.forEach(function(ch){ if (ch.type === 'removed') delete S.xchecks[ch.id]; else S.xchecks[ch.id] = clone(ch.data); });
+    safeRender();
+  }, safeErr));
   unsubs.push(FB.onCol('drawer', function(changes){
     changes.forEach(function(ch){ if (ch.type === 'removed') delete S.drawers[ch.id]; else S.drawers[ch.id] = clone(ch.data); });
     safeRender();
@@ -867,6 +877,7 @@ function tabs(cur){
   return '<nav class="tabs" aria-label="الأقسام"><a href="#list"' + (cur === 'list' ? ' aria-current="page"' : '') + '>العملاء</a>' +
     '<a href="#day"' + (cur === 'day' ? ' aria-current="page"' : '') + '>تحصيل اليوم</a>' +
     '<a href="#box"' + (cur === 'box' ? ' aria-current="page"' : '') + '>الدرج</a>' +
+    '<a href="#safe"' + (cur === 'safe' ? ' aria-current="page"' : '') + '>الخزنة</a>' +
     (isOwner() ? '<a href="#rep"' + (cur === 'rep' ? ' aria-current="page"' : '') + '>التقارير</a>' : '') +
     (isOwner() ? '<a href="#staff"' + (cur === 'staff' ? ' aria-current="page"' : '') + '>الموظفين</a>' : '') + '</nav>';
 }
@@ -965,7 +976,17 @@ function renderList(){
   return h;
 }
 
-var METHODS = ['كاش', 'فودافون كاش', 'إنستاباي'];
+var SPLIT = 'كاش + تحويل';
+var METHODS = ['كاش', 'فودافون كاش', 'إنستاباي', SPLIT];
+function cashOf(x){ var a = +x.amount || 0; if (!x.method || x.method === 'كاش') return a; if (x.method === SPLIT) return round2(a - (+x.xfer || 0)); return 0; }
+function xferOf(x){ return round2((+x.amount || 0) - cashOf(x)); }
+function splitField(id, wrap){ return '<div class="field" id="' + wrap + '" style="margin:0" hidden><label for="' + id + '">منها تحويل (فودافون كاش / إنستاباي)</label><input id="' + id + '" type="number" inputmode="decimal" min="0" step="any"></div>'; }
+function readSplit(method, amount, id){
+  if (method !== SPLIT) return { ok: true, xfer: 0 };
+  var xv = parseFloat(($(id) || {}).value);
+  if (!(xv > 0) || xv >= amount){ toast('اكتب الجزء اللي اتحول (أقل من المبلغ كله)'); return { ok: false }; }
+  return { ok: true, xfer: round2(xv) };
+}
 function newDraft(c){
   if (c) return { editId: c.n, name: c.name, phone: c.phone || '', nid: c.nid || '', device: c.device || '', cash: String(c.cash || ''), down: String(c.down || 0),
                   total: String(c.total), months: String(c.months), plan: (c.plan && c.plan.length) ? c.plan.map(function(x){ return x.m + '×' + x.a; }).join(' + ') : '', first: c.first || '', sold: c.sold || '', gname: c.gname || '', gphone: c.gphone || '', email: c.email || '', notes: c.notes || '' };
@@ -1056,7 +1077,8 @@ function renderDetail(c){
       '<div class="pay-form"><div class="field" style="margin:0"><label for="pay-amt">المبلغ (جنيه)</label><input id="pay-amt" type="number" inputmode="decimal" min="0" step="any" value="' + def + '"></div>' +
       '<div class="field" style="margin:0"><label for="pay-date">التاريخ</label><input id="pay-date" type="date" value="' + iso(today0()) + '"></div>' +
       '<div class="field" style="margin:0"><label>المستلم</label><div style="padding:10px 0;font-weight:700">' + esc(S.user ? S.user.name : '') + '</div></div>' +
-      '<div class="field" style="margin:0"><label for="pay-method">طريقة الدفع</label><select id="pay-method">' + METHODS.map(function(m){ return '<option>' + m + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field" style="margin:0"><label for="pay-method">طريقة الدفع</label><select id="pay-method" data-split="pay-xfer-w">' + METHODS.map(function(m){ return '<option>' + m + '</option>'; }).join('') + '</select></div>' +
+      splitField('pay-xfer', 'pay-xfer-w') +
       '<div class="field" style="margin:0"><label for="pay-type">النوع</label><select id="pay-type"><option>قسط</option>' + (isOwner() ? '<option>تسوية</option>' : '') + '</select></div>' +
       (k.extras ? '<div class="field" style="margin:0"><label for="pay-extra">منها للإضافات</label><input id="pay-extra" type="number" inputmode="decimal" min="0" step="any" value="0"></div>' : '') +
       '<div class="field wide" style="margin:0"><label for="pay-note">ملاحظة (اختياري)</label><input id="pay-note" type="text"></div></div>' +
@@ -1128,7 +1150,8 @@ function renderDay(){
   list.forEach(function(p){
     var a = +p.amount || 0; total += a;
     var w = p.by || 'غير محدد'; by[w] = (by[w] || 0) + a;
-    var m = p.method || 'غير محدد'; mt[m] = (mt[m] || 0) + a;
+    if (cashOf(p)) mt['كاش'] = (mt['كاش'] || 0) + cashOf(p);
+    if (xferOf(p)){ var mm = p.method === SPLIT ? 'تحويل' : (p.method || 'تحويل'); mt[mm] = (mt[mm] || 0) + xferOf(p); }
   });
   var h = tabs('day') + (isOwner() ? '' : '<p class="note">بتشوف تحصيلك إنت بس.</p>') + '<div class="card"><div class="field" style="margin:0"><label for="day">اليوم</label><input id="day" data-s="day" type="date" value="' + esc(d) + '"></div></div>';
   h += '<div class="tiles" style="grid-template-columns:1fr 1fr"><div class="tile"><span>إجمالي التحصيل</span><b>' + fmt(total) + '</b></div><div class="tile"><span>عدد الدفعات</span><b>' + list.length + '</b></div></div>';
@@ -1137,7 +1160,7 @@ function renderDay(){
   if (list.length){
     h += '<div class="card"><h2>الدفعات</h2><ul class="pay-list">' + list.map(function(p){
       var c = findC(p.n);
-      return '<li><div class="pi"><b>' + fmt(p.amount) + ' جنيه · ' + esc(c ? c.name : 'عقد ' + p.n) + '</b><small>#' + p.n + (p.by ? ' · ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) : '') + '</small></div></li>';
+      return '<li><div class="pi"><b>' + fmt(p.amount) + ' جنيه · ' + esc(c ? c.name : 'عقد ' + p.n) + '</b><small>#' + p.n + (p.by ? ' · ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) + (p.method === SPLIT ? ' (تحويل ' + fmt(p.xfer) + ')' : '') : '') + '</small></div></li>';
     }).join('') + '</ul></div>';
     h += '<button type="button" class="btn small" data-act="copyDay">نسخ تقرير اليوم</button>';
   }
@@ -1162,9 +1185,9 @@ function openingFor(d){
 }
 function boxDay(d){
   var r = { inst: 0, instOther: 0, down: 0, sale: 0, saleOther: 0, exp: 0 };
-  S.pays.forEach(function(p){ if (p.date !== d) return; var a = +p.amount || 0; if (isCashMethod(p.method)) r.inst += a; else r.instOther += a; });
+  S.pays.forEach(function(p){ if (p.date !== d) return; r.inst += cashOf(p); r.instOther += xferOf(p); });
   S.contracts.forEach(function(c){ if (c.sold === d && !c.imp) r.down += +c.down || 0; });
-  S.cash.forEach(function(x){ if (x.date !== d) return; var a = +x.amount || 0; if (isCashMethod(x.method)) r.sale += a; else r.saleOther += a; });
+  S.cash.forEach(function(x){ if (x.date !== d) return; r.sale += cashOf(x); r.saleOther += xferOf(x); });
   S.exps.forEach(function(x){ if (x.date === d) r.exp += +x.amount || 0; });
   var op = openingFor(d);
   r.open = op.amount; r.openFrom = op.from;
@@ -1183,7 +1206,8 @@ function renderBox(){
     '<div class="field" style="margin:0"><label for="cs-type">النوع</label><select id="cs-type">' + opts(SALE_TYPES) + '</select></div>' +
     '<div class="field" style="margin:0"><label for="cs-item">الصنف</label><input id="cs-item" type="text" placeholder="مثلاً: سماعة بلوتوث"></div>' +
     '<div class="field" style="margin:0"><label for="cs-amt">سعر البيع</label><input id="cs-amt" type="number" inputmode="decimal" min="0"></div>' +
-    '<div class="field" style="margin:0"><label for="cs-method">طريقة الدفع</label><select id="cs-method">' + opts(METHODS) + '</select></div>' +
+    '<div class="field" style="margin:0"><label for="cs-method">طريقة الدفع</label><select id="cs-method" data-split="cs-xfer-w">' + opts(METHODS) + '</select></div>' +
+    splitField('cs-xfer', 'cs-xfer-w') +
     '<div class="field" style="margin:0"><label for="cs-note">ملاحظات</label><input id="cs-note" type="text"></div>' +
     '</div><button type="button" class="btn primary block" style="margin-bottom:0" data-act="addCash">تسجيل البيعة</button>';
   if (sales.length) h += '<ul class="pay-list" style="margin-top:10px">' + sales.map(function(x){
@@ -1362,6 +1386,7 @@ function zakatStatus(z, upTo){
   // what has been paid out of a zakat year (expenses in the "زكاة" category from its date until the next year starts)
   var ys = zakatYears(), i = ys.findIndex(function(x){ return x.id === z.id; }), end = ys[i + 1] ? ys[i + 1].date : '9999-12-31', paid = 0;
   S.exps.forEach(function(x){ if (x.cat === ZAKAT && x.date >= z.date && x.date < end && (!upTo || x.date <= upTo)) paid += +x.amount || 0; });
+  S.moves.forEach(function(x){ if (x.kind === 'zak' && x.date >= z.date && x.date < end && (!upTo || x.date <= upTo)) paid += +x.amount || 0; });
   return { paid: round2(paid), left: round2(Math.max(0, z.amount - paid)), over: round2(Math.max(0, paid - z.amount)) };
 }
 function profitHtml(rows){
@@ -1383,13 +1408,14 @@ function profitHtml(rows){
   // daily expenses (everything from the drawer except zakat)
   var exp = 0, expBy = {};
   S.exps.forEach(function(x){ if (x.cat !== ZAKAT && x.date >= from && x.date <= to){ exp += +x.amount || 0; expBy[x.cat] = (expBy[x.cat] || 0) + (+x.amount || 0); } });
+  S.moves.forEach(function(x){ if (x.kind === 'exp' && x.date >= from && x.date <= to){ exp += +x.amount || 0; expBy['من الخزنة'] = (expBy['من الخزنة'] || 0) + (+x.amount || 0); } });
   // zakat: a year's amount is charged in full to the period it was set in (paid so far + what is left); overspending is charged when paid
   var zak = 0, zRows = '';
   zakatYears().forEach(function(z){
     var st = zakatStatus(z, to);
     if (z.date >= from && z.date <= to){ zak += z.amount; zRows += row(esc(z.label || 'زكاة ' + fmtISO(z.date)) + ' (اتصرف ' + fmt(st.paid) + ' + باقي ' + fmt(st.left) + ')', z.amount); }
     else if (st.over && z.date < from){ var ys = zakatYears(), i = ys.indexOf(z), end = ys[i + 1] ? ys[i + 1].date : '9999-12-31', extra = 0, before = 0;
-      S.exps.forEach(function(x){ if (x.cat === ZAKAT && x.date >= z.date && x.date < end){ if (x.date < from) before += +x.amount || 0; else if (x.date <= to) extra += +x.amount || 0; } });
+      S.exps.concat(S.moves.filter(function(m){ return m.kind === 'zak'; }).map(function(m){ return { cat: ZAKAT, date: m.date, amount: m.amount }; })).forEach(function(x){ if (x.cat === ZAKAT && x.date >= z.date && x.date < end){ if (x.date < from) before += +x.amount || 0; else if (x.date <= to) extra += +x.amount || 0; } });
       var charge = Math.max(0, before + extra - z.amount) - Math.max(0, before - z.amount);
       if (charge > 0){ zak += charge; zRows += row(esc(z.label || 'زكاة ' + fmtISO(z.date)) + ' (صرف زيادة)', charge); } }
   });
@@ -1405,7 +1431,7 @@ function profitHtml(rows){
     '<div class="rep-row" style="font-size:1.05rem"><span><b>صافي بعد المصاريف</b></span><b>' + fmt(Math.round(netExp)) + '</b></div>' +
     (Object.keys(expBy).length ? '<details style="margin-top:8px"><summary>المصاريف حسب البند</summary>' + Object.keys(expBy).map(function(k2){ return row(esc(k2), expBy[k2]); }).join('') + '</details>' : '') + '</div>';
   // zakat years
-  h += '<div class="card"><h2>الزكاة</h2><p class="sub" style="margin-top:0">مبلغ زكاة السنة بيتكتب مرة، وكل اللي بيطلع منه يتسجل مصروف من الدرج بند «زكاة». في الجرد بيتخصم مبلغ السنة كله (اللي اتصرف + الباقي) من ربح الفترة اللي اتحدد فيها.</p>';
+  h += '<div class="card"><h2>الزكاة</h2><p class="sub" style="margin-top:0">مبلغ زكاة السنة بيتكتب مرة، وكل اللي بيطلع منه يتسجل مصروف من الدرج بند «زكاة» أو حركة «زكاة» من الخزنة. في الجرد بيتخصم مبلغ السنة كله (اللي اتصرف + الباقي) من ربح الفترة اللي اتحدد فيها.</p>';
   var ys = zakatYears();
   if (ys.length) h += ys.slice().reverse().map(function(z){
     var st = zakatStatus(z);
@@ -1525,9 +1551,143 @@ function earlyHtml(c, k){
     '<p class="sub" style="margin:8px 0 0">الزرار بيحط المبلغ في «تسجيل دفعة» ونوعها «تسوية». راجعها ودوس «سجّل الدفعة»، والعقد هيتقفل.</p>';
   return h;
 }
+
+/* ---------- the safe (cash), the transfers wallet (Vodafone Cash / InstaPay on the owner's phone) and suppliers ---------- */
+var ACCT = { safe: 'الخزنة', xfer: 'التحويلات' };
+var MOVE_KINDS = [
+  ['cap', 'رأس مال داخل', 'in'], ['own', 'سحب لصاحب المحل', 'out'], ['exp', 'مصروف من الخزنة', 'out'], ['zak', 'زكاة', 'out'],
+  ['sw', 'نقل فلوس بين الخزنة والتحويلات', 'move'], ['oin', 'فلوس داخلة (أخرى)', 'in'], ['oout', 'فلوس خارجة (أخرى)', 'out']
+];
+function kindOf(k){ for (var i = 0; i < MOVE_KINDS.length; i++) if (MOVE_KINDS[i][0] === k) return MOVE_KINDS[i]; return [k, k, 'out']; }
+function acctOpen(a){ var o = (S.set.acctOpen || {})[a] || {}; return { amount: +o.amount || 0, date: o.date || '2000-01-01' }; }
+function acctLedger(a){
+  // every movement on one account, oldest first: {date, amt(+/-), label, by}
+  var op = acctOpen(a), L = [], since = function(d){ return d && d >= op.date; };
+  if (a === 'safe'){
+    Object.keys(S.drawers).forEach(function(d){ var dw = S.drawers[d]; var hd = round2((+dw.counted || 0) - (+dw.left || 0)); if (since(d) && hd) L.push({ date: d, amt: hd, label: 'تسليم الدرج', by: dw.by }); });
+  } else {
+    S.pays.forEach(function(p){ var x = xferOf(p); if (x && since(p.date)){ var c = findC(p.n); L.push({ date: p.date, amt: x, label: 'قسط · ' + (c ? c.name : '#' + p.n), by: p.by, xid: p.id }); } });
+    S.cash.forEach(function(p){ var x = xferOf(p); if (x && since(p.date)) L.push({ date: p.date, amt: x, label: 'بيع كاش · ' + (p.item || p.type), by: p.by, xid: p.id }); });
+  }
+  S.moves.forEach(function(m){
+    if (!since(m.date)) return;
+    var amt = +m.amount || 0, kd = kindOf(m.kind), lbl = kd[1] + (m.note ? ' · ' + m.note : '');
+    if (m.kind === 'sup'){ var sp = supById(m.sup); lbl = 'دفعة لتاجر · ' + (sp ? sp.name : ''); }
+    if (m.from === a) L.push({ date: m.date, amt: -amt, label: lbl, by: m.by, mid: m.id });
+    if (m.to === a) L.push({ date: m.date, amt: amt, label: lbl, by: m.by, mid: m.id });
+  });
+  S.invs.forEach(function(v){
+    if (!since(v.date)) return;
+    var paid = a === 'safe' ? +v.cash || 0 : +v.xfer || 0, sp = supById(v.sup);
+    if (paid) L.push({ date: v.date, amt: -paid, label: 'فاتورة · ' + (sp ? sp.name : ''), by: v.by, vid: v.id });
+  });
+  L.sort(function(x, y){ return x.date < y.date ? -1 : x.date > y.date ? 1 : 0; });
+  return { open: op, list: L };
+}
+function acctBal(a, upTo){ var lg = acctLedger(a), b = lg.open.amount; lg.list.forEach(function(x){ if (!upTo || x.date <= upTo) b += x.amt; }); return round2(b); }
+function supById(id){ for (var i = 0; i < S.sups.length; i++) if (S.sups[i].id === id) return S.sups[i]; return null; }
+function supAccount(id){
+  var bought = 0, paid = 0, rows = [];
+  S.invs.forEach(function(v){ if (v.sup !== id) return; bought += +v.amount || 0; var pp = (+v.cash || 0) + (+v.xfer || 0); paid += pp;
+    rows.push({ date: v.date, txt: 'فاتورة ' + fmt(v.amount) + (pp ? ' · دفع ' + fmt(pp) : '') + (v.note ? ' · ' + v.note : ''), d: +v.amount - pp, id: v.id, t: 'inv' }); });
+  S.moves.forEach(function(m){ if (m.kind !== 'sup' || m.sup !== id) return; paid += +m.amount || 0;
+    rows.push({ date: m.date, txt: 'دفعة ' + fmt(m.amount) + ' من ' + ACCT[m.from] + (m.note ? ' · ' + m.note : ''), d: -(+m.amount || 0), id: m.id, t: 'mv' }); });
+  rows.sort(function(x, y){ return x.date < y.date ? 1 : -1; });
+  return { bought: round2(bought), paid: round2(paid), owe: round2(bought - paid), rows: rows };
+}
+function moneyPair(prefix){
+  return '<div class="field" style="margin:0"><label for="' + prefix + '-cash">من الخزنة (كاش)</label><input id="' + prefix + '-cash" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
+         '<div class="field" style="margin:0"><label for="' + prefix + '-xfer">من التحويلات</label><input id="' + prefix + '-xfer" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>';
+}
+function renderSafe(){
+  var h = tabs('safe'), own = isOwner(), tab = S.safeTab || 'safe';
+  if (S.safeErr) h += '<p class="note" style="color:var(--bad)">قاعدة البيانات رافضة الخزنة. ' + (own ? 'لازم تضيف قواعد الحماية الجديدة في Firebase (Firestore ← Rules).' : 'بلّغ صاحب المحل.') + '</p>';
+  h += '<div class="filters">' + [['safe', 'الخزنة والتحويلات'], ['xrev', 'مراجعة التحويلات'], ['sup', 'التجار']].filter(function(t){ return own || t[0] !== 'xrev'; }).map(function(t){
+    return '<button type="button" data-act="safeTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
+  if (tab === 'safe'){
+    if (own){
+      h += '<div class="big"><div class="k blue"><span>رصيد الخزنة (كاش)</span><b>' + fmt(acctBal('safe')) + '</b><small>من ' + fmtISO(acctOpen('safe').date === '2000-01-01' ? '' : acctOpen('safe').date) + '</small></div>' +
+        '<div class="k violet"><span>رصيد التحويلات</span><b>' + fmt(acctBal('xfer')) + '</b><small>فودافون كاش + إنستاباي</small></div></div>';
+    }
+    h += '<div class="card"><h2>تسجيل حركة</h2><div class="pay-form">' +
+      '<div class="field" style="margin:0"><label for="mv-kind">النوع</label><select id="mv-kind">' + MOVE_KINDS.map(function(k){ return '<option value="' + k[0] + '">' + k[1] + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field" style="margin:0"><label for="mv-acct">من / في</label><select id="mv-acct"><option value="safe">الخزنة (كاش)</option><option value="xfer">التحويلات</option></select></div>' +
+      '<div class="field" style="margin:0"><label for="mv-amt">المبلغ</label><input id="mv-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
+      '<div class="field" style="margin:0"><label for="mv-date">التاريخ</label><input id="mv-date" type="date" value="' + iso(today0()) + '"></div>' +
+      '<div class="field wide" style="margin:0"><label for="mv-note">ملاحظة</label><input id="mv-note" type="text"></div></div>' +
+      '<p class="sub" style="margin:0 0 8px">«نقل فلوس»: اختار الحساب اللي الفلوس طالعة منه، وهتدخل الحساب التاني. تسليم الدرج بيدخل الخزنة لوحده من تقفيل الدرج، والتحويلات من الأقساط والبيع بتدخل لوحدها.</p>' +
+      '<button type="button" class="btn primary block" style="margin-bottom:0" data-act="addMove">تسجيل الحركة</button></div>';
+    ['safe', 'xfer'].forEach(function(a){
+      var lg = acctLedger(a), list = lg.list.filter(function(x){ return own || (x.mid && S.moves.some(function(m){ return m.id === x.mid && m.byId === S.user.id; })); });
+      if (!list.length && !own) return;
+      h += '<div class="card"><h2>حركة ' + ACCT[a] + '</h2>' + (own ? '<p class="sub" style="margin-top:0">رصيد البداية ' + fmt(lg.open.amount) + (lg.open.date !== '2000-01-01' ? ' يوم ' + fmtISO(lg.open.date) : '') + '</p>' : '') +
+        (list.length ? '<ul class="pay-list">' + list.slice(-60).reverse().map(function(x){
+          return '<li><div class="pi"><b style="color:' + (x.amt < 0 ? 'var(--bad)' : 'var(--good)') + '">' + (x.amt < 0 ? '− ' : '+ ') + fmt(Math.abs(x.amt)) + '</b><small>' + esc(x.label) + ' · ' + fmtISO(x.date) + (x.by ? ' · ' + esc(x.by) : '') + '</small></div>' +
+            (own && x.mid ? delBtn('delMove', x.mid) : '') + '</li>';
+        }).join('') + '</ul>' : '<p class="empty" style="margin:0">مفيش حركة.</p>') + '</div>';
+    });
+    if (own){
+      var so = acctOpen('safe'), xo = acctOpen('xfer');
+      h += '<div class="card"><details><summary>رصيد البداية (أول مرة بس)</summary><p class="sub">اكتب الفلوس اللي في الخزنة ورصيد التحويلات يوم ما تبدأ تستخدم الخزنة في التطبيق، والتطبيق بيحسب من بعده.</p><div class="pay-form">' +
+        '<div class="field" style="margin:0"><label for="op-safe">الخزنة</label><input id="op-safe" type="number" inputmode="decimal" value="' + esc(so.amount || '') + '"></div>' +
+        '<div class="field" style="margin:0"><label for="op-xfer">التحويلات</label><input id="op-xfer" type="number" inputmode="decimal" value="' + esc(xo.amount || '') + '"></div>' +
+        '<div class="field" style="margin:0"><label for="op-date">من يوم</label><input id="op-date" type="date" value="' + (so.date !== '2000-01-01' ? so.date : iso(today0())) + '"></div></div>' +
+        '<button type="button" class="btn block" style="margin-bottom:0" data-act="saveOpen">حفظ رصيد البداية</button></details></div>';
+    }
+  }
+  if (tab === 'xrev' && own){
+    var d = S.xday || iso(today0()), chk = (S.xchecks[d] || {}).ids || [], lg2 = acctLedger('xfer');
+    var ins = lg2.list.filter(function(x){ return x.xid && x.date === d; }), sum = 0; ins.forEach(function(x){ sum += x.amt; });
+    var ok = ins.filter(function(x){ return chk.indexOf(x.xid) >= 0; }).length, bal = acctBal('xfer', d), actual = (S.xchecks[d] || {}).actual;
+    h += '<div class="card"><div class="field" style="margin:0"><label for="xday">اليوم</label><input id="xday" data-s="xday" type="date" value="' + esc(d) + '"></div></div>';
+    h += '<div class="tiles"><div class="tile"><span>تحويلات اليوم</span><b>' + fmt(sum) + '</b></div><div class="tile"><span>اتراجع</span><b>' + ok + ' من ' + ins.length + '</b></div><div class="tile"><span>الرصيد المفروض</span><b>' + fmt(bal) + '</b></div></div>';
+    h += '<div class="card"><h2>التحويلات اللي دخلت</h2><p class="sub" style="margin-top:0">علّم على كل تحويل لقيته فعلاً على الموبايل.</p>' + (ins.length ? '<ul class="pay-list">' + ins.map(function(x){
+      var on = chk.indexOf(x.xid) >= 0;
+      return '<li><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-s="xchk" data-id="' + esc(x.xid) + '"' + (on ? ' checked' : '') + '><div class="pi"><b>' + fmt(x.amt) + ' جنيه</b><small>' + esc(x.label) + (x.by ? ' · ' + esc(x.by) : '') + '</small></div></label></li>';
+    }).join('') + '</ul>' : '<p class="empty" style="margin:0">مفيش تحويلات في اليوم ده.</p>') + '</div>';
+    h += '<div class="card"><h2>مطابقة الرصيد</h2>' + row('الرصيد المفروض آخر اليوم', bal) +
+      '<div class="field" style="margin-top:8px"><label for="x-actual">الرصيد الحقيقي على الموبايل</label><input id="x-actual" data-s="xactual" type="number" inputmode="decimal" value="' + (actual !== undefined ? esc(actual) : '') + '"></div>' +
+      (actual !== undefined ? '<div class="rep-row"><span>' + (actual - bal < 0 ? 'ناقص' : actual - bal > 0 ? 'زيادة' : 'مظبوط') + '</span><b style="color:' + (Math.abs(actual - bal) < 1 ? 'var(--good)' : 'var(--bad)') + '">' + fmt(Math.abs(round2(actual - bal))) + '</b></div>' : '') + '</div>';
+  }
+  if (tab === 'sup'){
+    var sp = S.supId && supById(S.supId);
+    if (sp){
+      var ac = supAccount(sp.id);
+      h += '<button type="button" class="btn small ghost" data-act="supBack">← كل التجار</button>';
+      h += '<div class="card"><h2>' + esc(sp.name) + '</h2>' + (sp.phone ? '<p class="sub" style="margin-top:0">' + esc(sp.phone) + '</p>' : '') +
+        (own ? row('اتشرى منه', ac.bought) + row('اتدفعله', ac.paid) + '<div class="rep-row" style="font-size:1.1rem"><span><b>ليه عندنا (مؤجل)</b></span><b style="color:' + (ac.owe > 0 ? 'var(--bad)' : 'var(--good)') + '">' + fmt(ac.owe) + '</b></div>' : '') + '</div>';
+      h += '<div class="card"><h2>فاتورة جديدة</h2><div class="pay-form">' +
+        '<div class="field" style="margin:0"><label for="inv-amt">مبلغ الفاتورة</label><input id="inv-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
+        '<div class="field" style="margin:0"><label for="inv-date">التاريخ</label><input id="inv-date" type="date" value="' + iso(today0()) + '"></div>' + moneyPair('inv') +
+        '<div class="field wide" style="margin:0"><label for="inv-note">ملاحظة (الأصناف مثلاً)</label><input id="inv-note" type="text"></div></div>' +
+        '<p class="sub" style="margin:0 0 8px">اللي ما اتدفعش من الفاتورة بيتسجل مؤجل على حساب التاجر.</p>' +
+        '<button type="button" class="btn primary block" style="margin-bottom:0" data-act="addInv">تسجيل الفاتورة</button></div>';
+      h += '<div class="card"><h2>دفعة للتاجر (من المؤجل)</h2><div class="pay-form">' + moneyPair('sp') +
+        '<div class="field" style="margin:0"><label for="sp-date">التاريخ</label><input id="sp-date" type="date" value="' + iso(today0()) + '"></div>' +
+        '<div class="field" style="margin:0"><label for="sp-note">ملاحظة</label><input id="sp-note" type="text"></div></div>' +
+        '<button type="button" class="btn block" style="margin-bottom:0" data-act="paySup">تسجيل الدفعة</button></div>';
+      if (own) h += '<div class="card"><h2>الحساب</h2>' + (ac.rows.length ? '<ul class="pay-list">' + ac.rows.map(function(x){
+        return '<li><div class="pi"><b>' + esc(x.txt) + '</b><small>' + fmtISO(x.date) + '</small></div>' + delBtn(x.t === 'inv' ? 'delInv' : 'delMove', x.id) + '</li>'; }).join('') + '</ul>' : '<p class="empty" style="margin:0">لسه مفيش.</p>') + '</div>';
+    } else {
+      var totOwe = 0;
+      var list = S.sups.slice().sort(function(a, b){ return supAccount(b.id).owe - supAccount(a.id).owe; });
+      list.forEach(function(x){ totOwe += supAccount(x.id).owe; });
+      if (own) h += '<div class="tiles" style="grid-template-columns:1fr 1fr"><div class="tile late"><span>علينا للتجار</span><b>' + fmt(totOwe) + '</b></div><div class="tile"><span>عدد التجار</span><b>' + S.sups.length + '</b></div></div>';
+      h += '<div class="card">' + (list.length ? '<ul class="pay-list">' + list.map(function(x){
+        var o = supAccount(x.id).owe;
+        return '<li><div class="pi"><b>' + esc(x.name) + '</b><small>' + (x.phone ? esc(x.phone) : '') + (own ? (x.phone ? ' · ' : '') + (o > 0 ? 'ليه ' + fmt(o) : 'مفيش مؤجل') : '') + '</small></div><button type="button" class="btn small ghost" data-act="openSup" data-p="' + esc(x.id) + '">فتح</button></li>';
+      }).join('') + '</ul>' : '<p class="empty" style="margin:0">لسه مفيش تجار.</p>') + '</div>';
+      h += '<div class="card"><h2>تاجر جديد</h2><div class="pay-form"><div class="field" style="margin:0"><label for="sup-name">الاسم</label><input id="sup-name" type="text"></div>' +
+        '<div class="field" style="margin:0"><label for="sup-phone">الموبايل</label><input id="sup-phone" type="tel" inputmode="tel"></div></div>' +
+        '<button type="button" class="btn block" style="margin-bottom:0" data-act="addSup">إضافة التاجر</button></div>';
+    }
+  }
+  return h;
+}
+function numIn(id){ var v = parseFloat(($(id) || {}).value); return v > 0 ? round2(v) : 0; }
 function renderAll(){
   var main = $('main'), title = $('title'), back = $('back'), who = $('who'), c = null;
-  back.hidden = S.view === 'list' || S.view === 'day' || S.view === 'box' || S.view === 'rep' || S.view === 'staff' || !S.user;
+  back.hidden = S.view === 'list' || S.view === 'day' || S.view === 'box' || S.view === 'safe' || S.view === 'rep' || S.view === 'staff' || !S.user;
   who.hidden = !S.user; if (S.user) who.textContent = S.user.name + ' · خروج';
   if (S.view === 'pub'){
     var staffIn = S.user && S.user.role !== 'customer';
@@ -1564,6 +1724,8 @@ function renderAll(){
     } else { title.textContent = c.name; main.innerHTML = renderDetail(c); }
   } else if (S.view === 'day'){
     title.textContent = 'تحصيل اليوم'; main.innerHTML = renderDay();
+  } else if (S.view === 'safe'){
+    title.textContent = 'الخزنة'; main.innerHTML = renderSafe();
   } else if (S.view === 'rep'){
     title.textContent = 'التقارير'; main.innerHTML = renderRep();
   } else if (S.view === 'box'){
@@ -1595,6 +1757,7 @@ function route(){
   else if ((m = /^s-([a-z0-9.]+)$/.exec(h))){ S.view = 'pub'; S.curId = m[1]; }
   else if (h === 'day'){ S.view = 'day'; S.curId = null; }
   else if (h === 'box'){ S.view = 'box'; S.curId = null; }
+  else if (h === 'safe'){ S.view = 'safe'; S.curId = null; }
   else if (h === 'rep'){ S.view = 'rep'; S.curId = null; S.limit = 60; }
   else if (h === 'staff'){ S.view = 'staff'; S.curId = null; }
   else { S.view = 'list'; S.curId = null; S.draft = null; }
@@ -1680,8 +1843,10 @@ $('main').addEventListener('click', function(e){
   if (act === 'addCash'){
     var ca = parseFloat($('cs-amt').value);
     if (!(ca > 0)){ toast('اكتب سعر البيع'); return; }
+    var csp = readSplit($('cs-method').value, ca, 'cs-xfer'); if (!csp.ok) return;
     var cx = { id: uid(), date: S.bday, type: $('cs-type').value, item: $('cs-item').value.trim(), amount: round2(ca),
                method: $('cs-method').value, note: $('cs-note').value.trim(), by: S.user.name, byId: S.user.id };
+    if (csp.xfer) cx.xfer = csp.xfer;
     S.cash.push(cx); FB.setDoc('cashSales/' + cx.id, cx).catch(fail('مقدرتش أحفظ البيعة! اتأكد من النت.')); renderAll(); toast('اتسجلت البيعة'); return;
   }
   if (act === 'addExp'){
@@ -1710,6 +1875,53 @@ $('main').addEventListener('click', function(e){
     FB.setDoc('drawer/' + S.bday, dw).catch(fail('مقدرتش أحفظ التقفيل! اتأكد من النت.')); renderAll(); toast('اتقفل اليوم'); return;
   }
   if (act === 'reclose'){ if (isOwner()){ S.confirm = 'reclose'; renderAll(); } return; }
+  if (act === 'safeTab'){ S.safeTab = btn.dataset.f; S.supId = null; S.confirm = null; renderAll(); window.scrollTo(0, 0); return; }
+  if (act === 'addMove'){
+    var mk = $('mv-kind').value, ma = numIn('mv-amt'), md = $('mv-date').value, acc = $('mv-acct').value, kd = kindOf(mk);
+    if (!ma || !md){ toast('اكتب المبلغ والتاريخ'); return; }
+    var mv = { id: uid(), date: md, kind: mk, amount: ma, note: $('mv-note').value.trim(), by: S.user.name, byId: S.user.id };
+    if (kd[2] === 'in') mv.to = acc; else if (kd[2] === 'out') mv.from = acc; else { mv.from = acc; mv.to = acc === 'safe' ? 'xfer' : 'safe'; }
+    S.moves.push(mv); FB.setDoc('safeMoves/' + mv.id, mv).catch(fail('مقدرتش أحفظ الحركة! اتأكد من النت.')); renderAll(); toast('اتسجلت الحركة'); return;
+  }
+  if (act === 'delMove' || act === 'delInv'){
+    if (!isOwner()) return;
+    var dk = act + ':' + btn.dataset.p;
+    if (S.confirm !== dk){ S.confirm = dk; renderAll(); return; }
+    if (act === 'delMove'){ S.moves = S.moves.filter(function(x){ return x.id !== btn.dataset.p; }); FB.delDoc('safeMoves/' + btn.dataset.p).catch(fail('مقدرتش أمسح.')); }
+    else { S.invs = S.invs.filter(function(x){ return x.id !== btn.dataset.p; }); FB.delDoc('invoices/' + btn.dataset.p).catch(fail('مقدرتش أمسح.')); }
+    S.confirm = null; renderAll(); toast('اتمسح'); return;
+  }
+  if (act === 'saveOpen'){
+    if (!isOwner()) return;
+    var od = $('op-date').value; if (!od){ toast('اختار اليوم'); return; }
+    S.set.acctOpen = { safe: { amount: round2(parseFloat($('op-safe').value) || 0), date: od }, xfer: { amount: round2(parseFloat($('op-xfer').value) || 0), date: od } };
+    saveSettings(); renderAll(); toast('اتحفظ رصيد البداية'); return;
+  }
+  if (act === 'addSup'){
+    var sn = $('sup-name').value.trim(); if (!sn){ toast('اكتب اسم التاجر'); return; }
+    var sx = { id: uid(), name: sn, phone: $('sup-phone').value.trim(), by: S.user.name, byId: S.user.id };
+    S.sups.push(sx); FB.setDoc('suppliers/' + sx.id, sx).catch(fail('مقدرتش أحفظ التاجر.')); S.supId = sx.id; renderAll(); toast('اتضاف التاجر'); return;
+  }
+  if (act === 'openSup'){ S.supId = btn.dataset.p; renderAll(); window.scrollTo(0, 0); return; }
+  if (act === 'supBack'){ S.supId = null; renderAll(); return; }
+  if (act === 'addInv'){
+    var ia = numIn('inv-amt'), ic = numIn('inv-cash'), ix = numIn('inv-xfer'), idt = $('inv-date').value;
+    if (!ia || !idt){ toast('اكتب مبلغ الفاتورة والتاريخ'); return; }
+    if (ic + ix > ia + 0.5){ toast('المدفوع أكبر من الفاتورة'); return; }
+    var iv = { id: uid(), sup: S.supId, date: idt, amount: ia, cash: ic, xfer: ix, note: $('inv-note').value.trim(), by: S.user.name, byId: S.user.id };
+    S.invs.push(iv); FB.setDoc('invoices/' + iv.id, iv).catch(fail('مقدرتش أحفظ الفاتورة! اتأكد من النت.')); renderAll();
+    toast('اتسجلت الفاتورة' + (ia - ic - ix > 0.5 ? ' · مؤجل ' + fmt(round2(ia - ic - ix)) : '')); return;
+  }
+  if (act === 'paySup'){
+    var pc = numIn('sp-cash'), pxf = numIn('sp-xfer'), pdt = $('sp-date').value, nt = $('sp-note').value.trim();
+    if (!(pc + pxf) || !pdt){ toast('اكتب المبلغ والتاريخ'); return; }
+    [['safe', pc], ['xfer', pxf]].forEach(function(z){
+      if (!z[1]) return;
+      var m2 = { id: uid(), date: pdt, kind: 'sup', sup: S.supId, from: z[0], amount: z[1], note: nt, by: S.user.name, byId: S.user.id };
+      S.moves.push(m2); FB.setDoc('safeMoves/' + m2.id, m2).catch(fail('مقدرتش أحفظ الدفعة! اتأكد من النت.'));
+    });
+    renderAll(); toast('اتسجلت الدفعة للتاجر'); return;
+  }
   if (act === 'xlApply'){ if (isOwner()) applyXlPlan(); return; }
   if (act === 'xlCancel'){ S.xlPlan = null; renderAll(); return; }
   if (act === 'copyBox'){ copyText(boxText()); return; }
@@ -1741,8 +1953,10 @@ $('main').addEventListener('click', function(e){
     if (type !== 'تسوية' && amt > k.rem + 0.5){ toast('المبلغ أكبر من الباقي (' + fmt(k.rem) + ')'); return; }
     if (type === 'تسوية' && S.confirm !== 'settle'){ S.confirm = 'settle'; btn.textContent = 'تأكيد: التسوية بتقفل العقد'; return; }
     var ex = $('pay-extra') ? (parseFloat($('pay-extra').value) || 0) : 0;
+    var sp = readSplit($('pay-method').value, amt, 'pay-xfer'); if (!sp.ok) return;
     var p = { id: uid(), n: c.n, date: date, amount: round2(amt), extra: ex, method: $('pay-method').value, type: type === 'تسوية' ? 'تسوية' : '',
               by: S.user.name, byId: S.user.id, note: $('pay-note').value.trim() };
+    if (sp.xfer) p.xfer = sp.xfer;
     S.pays.push(p); rebuildPayMap(); S.justPaid = p.id; S.confirm = null; savePay(p); renderAll();
     toast(calc(c).rem <= 0 ? 'اتسجلت. العميل خلّص كل الأقساط' : 'اتسجلت الدفعة');
   } else if (act === 'delPay'){
@@ -1813,6 +2027,7 @@ $('main').addEventListener('keydown', function(e){
 });
 $('main').addEventListener('change', function(e){
   var t = e.target, s = t.dataset.s;
+  if (t.dataset.split){ var w = $(t.dataset.split); if (w) w.hidden = t.value !== SPLIT; return; }
   if (s === 'xlfile'){
     var xf = t.files && t.files[0]; if (!xf || !isOwner()) return;
     var xr = new FileReader();
@@ -1829,6 +2044,14 @@ $('main').addEventListener('change', function(e){
   else if (s === 'maxEarly'){ if (!isOwner()) return; S.set.maxEarly = Math.max(0, parseInt(t.value, 10) || 0); saveSettings(); toast('اتحفظ'); }
   else if (s === 'minLate'){ if (!isOwner()) return; S.set.minLate = Math.max(0, parseFloat(t.value) || 0); saveSettings(); renderAll(); }
   else if (s === 'day'){ if (t.value){ S.day = t.value; renderAll(); } }
+  else if (s === 'xday'){ if (t.value){ S.xday = t.value; renderAll(); } }
+  else if (s === 'xchk' || s === 'xactual'){
+    if (!isOwner()) return;
+    var xd = S.xday || iso(today0()), doc = clone(S.xchecks[xd] || { ids: [] }); doc.ids = doc.ids || [];
+    if (s === 'xchk'){ var xi = doc.ids.indexOf(t.dataset.id); if (t.checked && xi < 0) doc.ids.push(t.dataset.id); if (!t.checked && xi >= 0) doc.ids.splice(xi, 1); }
+    else { if (t.value === '') delete doc.actual; else doc.actual = round2(parseFloat(t.value) || 0); }
+    S.xchecks[xd] = doc; FB.setDoc('xferChecks/' + xd, doc).catch(fail('مقدرتش أحفظ المراجعة.')); renderAll();
+  }
   else if (s === 'prFrom' || s === 'prTo'){ if (t.value){ S[s] = t.value; renderAll(); } }
   else if (s === 'bday'){ if (t.value){ S.bday = t.value; S.confirm = null; renderAll(); } }
   else if (s === 'openBal'){ if (!isOwner()) return; S.set.openBal = Math.max(0, parseFloat(t.value) || 0); saveSettings(); renderAll(); }
