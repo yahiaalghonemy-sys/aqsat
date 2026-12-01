@@ -1108,12 +1108,13 @@ function renderDetail(c){
 
   h += '<div class="card"><details><summary>إضافات على الحساب' + ((c.ext || []).length ? ' (' + c.ext.length + ')' : '') + '</summary>';
   h += '<p class="sub" style="margin-top:6px">حاجة العميل خدها وتتزوّد على قسطه ومالهاش ميعاد.</p>';
-  if ((c.ext || []).length) h += '<ul class="pay-list">' + c.ext.map(function(x){
+  if ((c.ext || []).length) h += '<ul class="pay-list">' + c.ext.slice().sort(function(x, y){ return String(x.date || '') < String(y.date || '') ? -1 : 1; }).map(function(x){
     return '<li><div class="pi"><b>' + fmt(x.amount) + ' جنيه · ' + esc(x.item || '') + '</b><small>' + fmtISO(x.date) + (x.note ? ' · ' + esc(x.note) : '') + '</small></div>' +
       (isOwner() ? '<button type="button" class="x" data-act="delExt" data-p="' + esc(x.id) + '" aria-label="امسح الإضافة">×</button>' : '') + '</li>';
   }).join('') + '</ul>';
   h += '<div class="pay-form" style="margin-top:10px"><div class="field" style="margin:0"><label for="ex-item">الصنف</label><input id="ex-item" type="text"></div>' +
-    '<div class="field" style="margin:0"><label for="ex-amt">المبلغ</label><input id="ex-amt" type="number" inputmode="decimal" min="0" step="any"></div></div>' +
+    '<div class="field" style="margin:0"><label for="ex-amt">المبلغ</label><input id="ex-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
+    '<div class="field wide" style="margin:0"><label for="ex-date">التاريخ</label><input id="ex-date" type="date" value="' + iso(today0()) + '"></div></div>' +
     '<button type="button" class="btn small" data-act="addExt">أضف على الحساب</button></details></div>';
 
   h += '<div class="card"><details><summary>أذونات الأقساط' + ((c.perms || []).length ? ' (' + c.perms.length + ')' : '') + '</summary>';
@@ -2018,7 +2019,9 @@ $('main').addEventListener('click', function(e){
   } else if (act === 'addExt'){
     var ea = parseFloat($('ex-amt').value), ei = $('ex-item').value.trim();
     if (!(ea > 0)){ toast('اكتب مبلغ الإضافة'); return; }
-    c.ext = c.ext || []; c.ext.push({ id: uid(), date: iso(today0()), item: ei, amount: round2(ea), note: '' });
+    var ed = $('ex-date').value || iso(today0());
+    if (ed > iso(today0())){ toast('التاريخ لسه مجاش'); return; }
+    c.ext = c.ext || []; c.ext.push({ id: uid(), date: ed, item: ei, amount: round2(ea), note: '' });
     saveContract(c); renderAll(); toast('اتضافت على الحساب');
   } else if (act === 'delExt'){
     if (!isOwner()) return;
