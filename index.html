@@ -83,6 +83,25 @@ textarea{resize:vertical;min-height:70px}
 .filters{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 14px}
 .filters button{font:inherit;font-weight:700;font-size:.9rem;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:999px;padding:6px 14px;cursor:pointer}
 .filters button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.advf{padding:12px 14px;margin-bottom:12px}
+.advf-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.advf-head .btn{margin:0}
+.advf .badge{display:inline-block;min-width:22px;text-align:center;border-radius:999px;background:var(--accent);color:var(--accent-ink);font-size:.8rem;padding:1px 7px;margin-inline-start:6px}
+.advf h3{font-size:.9rem;margin:14px 0 6px;color:var(--muted)}
+.letters{display:flex;gap:5px;flex-wrap:wrap}
+.letters button{font:inherit;font-weight:700;min-width:36px;height:36px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;cursor:pointer;padding:0 6px}
+.letters button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
+.letters button small{font-size:.65rem;color:var(--muted);margin-inline-start:2px}
+.letters button[aria-pressed="true"] small{color:inherit}
+.rng{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px}
+.rng > *,.rng input,.advf select{min-width:0;width:100%}
+.advf-head select{flex:1 1 auto;width:auto}
+.flags{display:flex;gap:6px;flex-wrap:wrap}
+.flags input{width:auto;margin:0;padding:0}
+.advf-head .btn{white-space:nowrap}
+.flags label{display:flex;align-items:center;gap:6px;border:1px solid var(--line);border-radius:999px;padding:6px 12px;font-size:.88rem;cursor:pointer}
+.res-sum{display:flex;gap:6px 14px;flex-wrap:wrap;font-size:.85rem;color:var(--muted);margin:0 0 8px}
+.res-sum b{color:var(--ink)}
 .c-card{display:block;width:100%;text-align:start;font:inherit;color:inherit;cursor:pointer;border-inline-start:5px solid var(--line)}
 .c-card.late{border-inline-start-color:var(--bad)}
 .c-card.soon{border-inline-start-color:var(--signal)}
@@ -133,8 +152,9 @@ details>summary{cursor:pointer;font-weight:800;font-size:1.05rem;list-style:none
 details>summary::-webkit-details-marker{display:none}
 details>summary::after{content:"﹀";float:inline-end;color:var(--muted)}
 details[open]>summary::after{content:"︿"}
-.tabs{display:flex;gap:6px;margin-bottom:12px}
-.tabs a{flex:1;text-align:center;text-decoration:none;font-weight:700;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:10px;padding:8px}
+.tabs{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs a{flex:1 0 auto;white-space:nowrap;text-align:center;text-decoration:none;font-weight:700;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:10px;padding:8px}
 .tabs a[aria-current="page"]{background:var(--accent);border-color:var(--accent);color:var(--accent-ink)}
 .mbar{display:grid;grid-template-columns:62px 1fr 44px;gap:8px;align-items:center;font-size:.85rem;padding:5px 0}
 .mbar .track{position:relative;height:16px;border-radius:6px;background:var(--wash);overflow:hidden}
@@ -841,30 +861,104 @@ function cCard(c, k){
 }
 var WORK = { 'منتظم': 1, 'متأخر شهر': 1, 'متعثر': 1, 'مستأذن': 1 };
 var ORDER = { 'متعثر': 0, 'متأخر شهر': 1, 'مستأذن': 2, 'منتظم': 3 };
+/* ---------- advanced customer filter ---------- */
+var LETTERS = 'ا ب ت ث ج ح خ د ذ ر ز س ش ص ض ط ظ ع غ ف ق ك ل م ن ه و ي'.split(' ');
+function arNorm(t){
+  return String(t || '').replace(/[\u064B-\u0652\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/ؤ/g, 'و').replace(/ئ/g, 'ي')
+    .replace(/[٠-٩]/g, function(d){ return String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)); }).toLowerCase();
+}
+function firstLetter(name){ var t = arNorm(name).trim(); return t ? t.charAt(0) : ''; }
+var FL_KEYS = ['letter', 'nFrom', 'nTo', 'paidMin', 'paidMax', 'lateMin', 'lateMax', 'remMin', 'remMax', 'lmMin', 'noPay', 'soldFrom', 'soldTo', 'pctMin', 'pctMax', 'perm', 'ext', 'guar', 'nophone'];
+var SORTS = [['', 'الترتيب العادي (المتعثر الأول)'], ['late', 'الأكتر تأخير'], ['lm', 'الأطول مدة تأخير'], ['paid', 'الأكتر دفع'], ['rem', 'الأكبر في الباقي'],
+  ['pct', 'الأقل في نسبة السداد'], ['last', 'آخر دفعة الأقدم'], ['name', 'الاسم (أ ← ي)'], ['n', 'رقم العقد'], ['nDesc', 'الأحدث'], ['total', 'الأكبر في إجمالي القسط']];
+S.fl = {};
+try { S.fl = JSON.parse(localStorage.getItem('aqsat-fl') || '{}') || {}; } catch(e){ S.fl = {}; }
+function saveFl(){ try { localStorage.setItem('aqsat-fl', JSON.stringify(S.fl)); } catch(e){} }
+function flCount(){ var n = 0; FL_KEYS.forEach(function(k){ if (S.fl[k] !== undefined && S.fl[k] !== '' && S.fl[k] !== false) n++; }); return n; }
+function num(v){ if (v === undefined || v === null || v === '') return null; var x = parseFloat(arNorm(v)); return isNaN(x) ? null : x; }
+function inRange(v, lo, hi){ lo = num(lo); hi = num(hi); if (lo !== null && v < lo) return false; if (hi !== null && v > hi) return false; return true; }
+function advPass(c, k){
+  var f = S.fl;
+  if (f.letter && firstLetter(c.name) !== f.letter) return false;
+  if (!inRange(c.n, f.nFrom, f.nTo)) return false;
+  if (!inRange(k.paid, f.paidMin, f.paidMax)) return false;
+  if (!inRange(k.late, f.lateMin, f.lateMax)) return false;
+  if (!inRange(k.rem, f.remMin, f.remMax)) return false;
+  if (!inRange(k.pct, f.pctMin, f.pctMax)) return false;
+  if (num(f.lmMin) !== null && (k.lm || 0) < num(f.lmMin)) return false;
+  if (num(f.noPay) !== null){
+    var lim = iso(new Date(today0().getTime() - num(f.noPay) * 86400000));
+    if (k.last && k.last > lim) return false;
+  }
+  if (f.soldFrom && !(c.sold && c.sold >= f.soldFrom)) return false;
+  if (f.soldTo && !(c.sold && c.sold <= f.soldTo)) return false;
+  if (f.perm && !(c.perms || []).length) return false;
+  if (f.ext && !(k.extras > 0)) return false;
+  if (f.guar && !c.gname) return false;
+  if (f.nophone && c.phone) return false;
+  return true;
+}
 function rowsFor(){
-  var q = S.q.trim().toLowerCase();
-  return S.contracts.map(function(c){ return { c: c, k: calc(c) }; }).filter(function(r){
+  var q = arNorm(S.q.trim()), ord = function(st){ return ORDER[st] == null ? 9 : ORDER[st]; };
+  var rows = S.contracts.map(function(c){ return { c: c, k: calc(c) }; }).filter(function(r){
     var c = r.c, k = r.k;
     if (S.cat !== 'all' && c.cat !== S.cat) return false;
     if (q){
-      return (c.n + ' ' + c.name + ' ' + (c.phone || '') + ' ' + (c.device || '') + ' ' + (c.gname || '') + ' ' + (c.gphone || '')).toLowerCase().indexOf(q) >= 0;
-    }
-    if (S.filter === 'work') return !!WORK[k.status];
-    if (S.filter === 'all') return true;
-    if (S.filter === 'done') return k.status === 'خلصان' || k.status === 'اتقفل بتسوية';
-    return k.status === S.filter;
-  }).sort(function(a, b){
-    var oa = ORDER[a.k.status] == null ? 9 : ORDER[a.k.status], ob = ORDER[b.k.status] == null ? 9 : ORDER[b.k.status];
+      if (arNorm(c.n + ' ' + c.name + ' ' + (c.phone || '') + ' ' + (c.device || '') + ' ' + (c.gname || '') + ' ' + (c.gphone || '') + ' ' + (c.notes || '')).indexOf(q) < 0) return false;
+    } else if (S.filter === 'work'){ if (!WORK[k.status]) return false; }
+    else if (S.filter === 'done'){ if (!(k.status === 'خلصان' || k.status === 'اتقفل بتسوية')) return false; }
+    else if (S.filter !== 'all' && k.status !== S.filter) return false;
+    return advPass(c, k);
+  });
+  var sk = S.fl.sort || '', by = {
+    late: function(a, b){ return b.k.late - a.k.late; }, lm: function(a, b){ return (b.k.lm || 0) - (a.k.lm || 0) || b.k.late - a.k.late; },
+    paid: function(a, b){ return b.k.paid - a.k.paid; }, rem: function(a, b){ return b.k.rem - a.k.rem; }, pct: function(a, b){ return a.k.pct - b.k.pct; },
+    last: function(a, b){ var x = a.k.last || '', y = b.k.last || ''; return x < y ? -1 : x > y ? 1 : 0; },
+    name: function(a, b){ return String(a.c.name || '').localeCompare(String(b.c.name || ''), 'ar'); },
+    n: function(a, b){ return a.c.n - b.c.n; }, nDesc: function(a, b){ return b.c.n - a.c.n; },
+    total: function(a, b){ return (+b.c.total || 0) - (+a.c.total || 0); }
+  }[sk];
+  return rows.sort(function(a, b){
+    if (by){ var r = by(a, b); return r || a.c.n - b.c.n; }
+    var oa = ord(a.k.status), ob = ord(b.k.status);
     if (oa !== ob) return oa - ob;
     if (a.k.late !== b.k.late) return b.k.late - a.k.late;
     return a.c.n - b.c.n;
   });
 }
+function advHtml(){
+  var f = S.fl, n = flCount();
+  var h = '<div class="card advf"><div class="advf-head"><button type="button" class="btn small" data-act="flToggle" aria-expanded="' + !!S.flOpen + '">' + (S.flOpen ? '▲' : '▼') + ' فلتر متقدم<span class="badge" id="flcount"' + (n ? '' : ' hidden') + '>' + n + '</span></button>' +
+    '<select data-fl="sort" aria-label="الترتيب">' + SORTS.map(function(o){ return '<option value="' + o[0] + '"' + ((f.sort || '') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></div>';
+  if (!S.flOpen) return h + (n ? '<button type="button" class="btn small" style="margin:8px 0 0" data-act="flReset">امسح الفلتر</button>' : '') + '</div>';
+  var cnt = {}; S.contracts.forEach(function(c){ var l = firstLetter(c.name); cnt[l] = (cnt[l] || 0) + 1; });
+  var inp = function(k, ph, type){ return '<input data-fl="' + k + '" type="' + (type || 'number') + '"' + (type === 'date' ? '' : ' inputmode="numeric" min="0"') + ' placeholder="' + ph + '" value="' + esc(f[k] || '') + '" aria-label="' + ph + '">'; };
+  var rng = function(title, a, b, pa, pb, type){ return '<h3>' + title + '</h3><div class="rng">' + inp(a, pa || 'من', type) + inp(b, pb || 'إلى', type) + '</div>'; };
+  h += '<h3>أول حرف من الاسم</h3><div class="letters">' + LETTERS.filter(function(l){ return cnt[l]; }).map(function(l){
+    return '<button type="button" data-act="flLetter" data-l="' + l + '" aria-pressed="' + (f.letter === l) + '">' + l + '<small>' + cnt[l] + '</small></button>';
+  }).join('') + '</div>';
+  h += rng('رقم العقد', 'nFrom', 'nTo', 'من رقم', 'إلى رقم');
+  h += rng('المدفوع (جنيه)', 'paidMin', 'paidMax', 'من', 'إلى');
+  h += rng('المتأخر (جنيه)', 'lateMin', 'lateMax', 'من', 'إلى');
+  h += rng('الباقي (جنيه)', 'remMin', 'remMax', 'من', 'إلى');
+  h += rng('نسبة السداد %', 'pctMin', 'pctMax', 'من', 'إلى');
+  h += '<div class="rng" style="margin-top:0"><div><h3>متأخر على الأقل (شهور)</h3>' + inp('lmMin', 'مثلاً 2') + '</div><div><h3>مدفعش من (يوم)</h3>' + inp('noPay', 'مثلاً 30') + '</div></div>';
+  h += rng('تاريخ البيع', 'soldFrom', 'soldTo', 'من', 'إلى', 'date');
+  var flag = function(k, t){ return '<label><input type="checkbox" data-fl="' + k + '"' + (f[k] ? ' checked' : '') + '>' + t + '</label>'; };
+  h += '<h3>كمان</h3><div class="flags">' + flag('perm', 'واخد إذن قبل كده') + flag('ext', 'عليه إضافات') + flag('guar', 'ليه ضامن') + flag('nophone', 'من غير رقم موبايل') + '</div>';
+  h += '<div class="two" style="margin-top:14px"><button type="button" class="btn small block" style="margin:0" data-act="flReset">امسح الفلتر</button>' +
+    '<button type="button" class="btn small block" style="margin:0" data-act="copyRes">نسخ النتيجة</button></div>';
+  return h + '</div>';
+}
+function resText(){
+  return rowsFor().map(function(r){ return r.c.name + ' (#' + r.c.n + ')' + (r.c.phone ? ' - ' + r.c.phone : '') + ' - اتدفع ' + fmt(r.k.paid) + ' - متأخر ' + fmt(r.k.late) + ' - الباقي ' + fmt(r.k.rem); }).join('\n');
+}
 function listHtml(){
   var rows = rowsFor();
   if (!rows.length) return '<p class="empty">' + (S.contracts.length ? 'مفيش عقود بالشكل ده.' : 'لسه مفيش عقود.') + '</p>';
-  var shown = rows.slice(0, S.limit);
-  var h = '<p class="sub" style="margin:0 0 8px">' + rows.length + ' عقد</p>' + shown.map(function(r){ return cCard(r.c, r.k); }).join('');
+  var shown = rows.slice(0, S.limit), sp = 0, sl = 0, sr = 0;
+  rows.forEach(function(r){ sp += r.k.paid; sl += r.k.late; sr += r.k.rem; });
+  var h = '<p class="res-sum"><span><b>' + rows.length + '</b> عقد</span><span>اتدفع <b>' + fmt(sp) + '</b></span><span>متأخر <b>' + fmt(sl) + '</b></span><span>الباقي <b>' + fmt(sr) + '</b></span></p>' + shown.map(function(r){ return cCard(r.c, r.k); }).join('');
   if (rows.length > shown.length) h += '<button type="button" class="btn block" data-act="more">عرض كمان (فاضل ' + (rows.length - shown.length) + ')</button>';
   return h;
 }
@@ -952,7 +1046,7 @@ function renderList(){
     '<div class="tile late"><span>متأخرين (' + fmt(lateSum) + ')</span><b>' + lateN + '</b></div>' +
     '<div class="tile"><span>' + (isOwner() ? 'اتحصّل النهاردة' : 'حصّلت النهاردة') + '</span><b>' + fmt(todaySum) + '</b></div></div>';
   h += '<button type="button" class="btn primary block" data-act="new"' + (S.mode === 'pending' ? ' disabled' : '') + '>+ عقد جديد</button>';
-  h += '<input id="search" data-s="q" type="search" value="' + esc(S.q) + '" placeholder="دوّر بالاسم أو رقم العقد أو الموبايل أو الجهاز" aria-label="بحث" enterkeyhint="search">';
+  h += '<input id="search" data-s="q" type="search" value="' + esc(S.q) + '" placeholder="دوّر بالاسم أو رقم العقد أو الموبايل أو الجهاز أو الضامن" aria-label="بحث" enterkeyhint="search">';
   var fl = [['work', 'الشغالين'], ['متأخر شهر', 'متأخر شهر'], ['متعثر', 'متعثر'], ['منتظم', 'منتظم'], ['مستأذن', 'مستأذن'], ['done', 'خلصوا'], ['all', 'الكل']];
   h += '<div class="filters">' + fl.map(function(f){
     return '<button type="button" data-act="filter" data-f="' + f[0] + '" aria-pressed="' + (S.filter === f[0]) + '">' + f[1] + '</button>';
@@ -960,6 +1054,7 @@ function renderList(){
   var cats = []; S.contracts.forEach(function(c){ if (c.cat && cats.indexOf(c.cat) < 0) cats.push(c.cat); });
   if (cats.length > 1) h += '<div class="field" style="margin:0 0 10px"><label for="catsel">التصنيف</label><select id="catsel" data-s="cat"><option value="all">كل التصنيفات</option>' +
     cats.map(function(x){ return '<option value="' + esc(x) + '"' + (S.cat === x ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join('') + '</select></div>';
+  h += advHtml();
   h += '<div id="clist">' + listHtml() + '</div>';
   if (lateN) h += '<button type="button" class="btn small" data-act="copyLate">نسخ قائمة المتأخرين</button>';
   if (isOwner() && S.mode === 'db' && !S.set.imported){
@@ -1878,6 +1973,10 @@ $('main').addEventListener('click', function(e){
   if (act === 'filter'){ S.filter = btn.dataset.f; S.limit = 60; renderAll(); return; }
   if (act === 'more'){ S.limit += 60; var cl2 = $('clist'); if (cl2) cl2.innerHTML = listHtml(); return; }
   if (act === 'copyLate'){ copyText(lateListText()); return; }
+  if (act === 'flToggle'){ S.flOpen = !S.flOpen; renderAll(); return; }
+  if (act === 'flLetter'){ S.fl.letter = S.fl.letter === btn.dataset.l ? '' : btn.dataset.l; S.limit = 60; saveFl(); renderAll(); return; }
+  if (act === 'flReset'){ var so = S.fl.sort; S.fl = so ? { sort: so } : {}; S.limit = 60; saveFl(); renderAll(); return; }
+  if (act === 'copyRes'){ copyText(resText()); return; }
   if (act === 'copyDay'){ copyText(dayText()); return; }
   if (act === 'saveC'){ saveFromDraft(); return; }
   if (act === 'addCash'){
@@ -2062,6 +2161,12 @@ $('main').addEventListener('click', function(e){
 $('main').addEventListener('input', function(e){
   var t = e.target;
   if (t.dataset.s === 'q'){ S.q = t.value; S.limit = 60; var cl = $('clist'); if (cl) cl.innerHTML = listHtml(); return; }
+  if (t.dataset.fl && t.type !== 'checkbox' && t.tagName !== 'SELECT'){
+    S.fl[t.dataset.fl] = t.value; S.limit = 60; saveFl();
+    var cl3 = $('clist'); if (cl3) cl3.innerHTML = listHtml();
+    var bd = $('flcount'), fc = flCount(); if (bd){ bd.textContent = fc; bd.hidden = !fc; }
+    return;
+  }
   if (t.id === 'early-pct'){
     var ce = findC(S.curId); if (!ce) return;
     S.earlyPct = S.earlyPct || {}; S.earlyPct[ce.n] = t.value; S.earlyOpen = ce.n;
@@ -2081,6 +2186,9 @@ $('main').addEventListener('keydown', function(e){
 $('main').addEventListener('change', function(e){
   var t = e.target, s = t.dataset.s;
   if (t.dataset.split){ var w = $(t.dataset.split); if (w) w.hidden = t.value !== SPLIT; return; }
+  if (t.dataset.fl && (t.type === 'checkbox' || t.tagName === 'SELECT')){
+    S.fl[t.dataset.fl] = t.type === 'checkbox' ? t.checked : t.value; S.limit = 60; saveFl(); renderAll(); return;
+  }
   if (s === 'xlfile'){
     var xf = t.files && t.files[0]; if (!xf || !isOwner()) return;
     var xr = new FileReader();
