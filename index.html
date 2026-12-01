@@ -1884,7 +1884,12 @@ function nav(h){
   try { if (getHash() !== h) location.hash = h; } catch(e){}
   route();
 }
+/* scroll: opening a page starts at its top; going back to a main tab returns to where you were */
+try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; } catch(e){}
+var TOP_VIEWS = { list: 1, day: 1, box: 1, safe: 1, rep: 1, staff: 1 }, scrollMem = {}, lastKey = null;
+function viewKey(){ return TOP_VIEWS[S.view] ? S.view : S.view + ':' + (S.curId || ''); }
 function route(){
+  if (lastKey) scrollMem[lastKey] = window.scrollY || 0;
   var h = getHash() || memHash, m;
   if ((m = /^c-([a-z0-9]+)$/.exec(h))){ S.view = 'detail'; S.curId = m[1]; }
   else if ((m = /^edit-([a-z0-9]+)$/.exec(h))){ S.view = 'edit'; S.curId = m[1]; }
@@ -1898,6 +1903,9 @@ function route(){
   else { S.view = 'list'; S.curId = null; S.draft = null; }
   S.confirm = null;
   renderAll();
+  var key = viewKey();
+  if (key !== lastKey) window.scrollTo(0, TOP_VIEWS[S.view] ? (scrollMem[key] || 0) : 0);
+  lastKey = key;
   startPub();
 }
 window.addEventListener('hashchange', route);
