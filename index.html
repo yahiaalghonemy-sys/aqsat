@@ -593,6 +593,146 @@ function runImport(txt){
   })();
 }
 
+
+/* ---------- repeatable update from the owner's Excel workbook (JSON made by xl2app.py) ---------- */
+function normName(x){
+  return String(x || '').replace(/[ً-ْـ\s]/g, '').replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').toLowerCase();
+}
+function xlScore(r, c){
+  var same = normName(r.name) === normName(c.name), sold = !!r.sold && r.sold === c.sold, tot = Math.abs((+r.total || 0) - (+c.total || 0)) < 1;
+  var ph = !!r.phone && r.phone === c.phone;
+  if (same && (sold || tot || ph)) return 10 + 4 * sold + 3 * tot + 2 * ph + (r.cat === c.cat ? 1 : 0);
+  if (sold && tot && (r.cat === c.cat || ph)) return 5 + 2 * ph;
+  return 0;
+}
+function matchPays(c, r){
+  // Excel payments vs the app's: same amount within a week counts as the same payment
+  var app = payList(c).map(function(p){ return { d: pd(p.date), a: +p.amount || 0, used: false }; });
+  var appSum = 0; app.forEach(function(x){ appSum += x.a; });
+  var xlSum = 0, miss = [];
+  (r.pays || []).forEach(function(x){
+    xlSum += x.amount;
+    var xd = pd(x.date), hit = null;
+    app.forEach(function(y){ if (!hit && !y.used && Math.abs(y.a - x.amount) < 0.5 && xd && y.d && Math.abs(y.d - xd) <= 7 * 86400000) hit = y; });
+    if (hit) hit.used = true; else miss.push(x);
+  });
+  var missSum = 0; miss.forEach(function(x){ missSum += x.amount; });
+  var gap = round2(xlSum - appSum);
+  if (!miss.length || gap <= 1) return { add: [], review: 0 };
+  if (missSum <= gap + 1) return { add: miss, review: 0 };
+  return { add: [], review: gap };
+}
+function xlPayDoc(n, x){
+  return { id: 'xl' + n + '_' + String(x.date || '').replace(/-/g, '') + '_' + x.m + '_' + Math.round(x.amount), n: n, date: x.date || iso(today0()),
+           amount: x.amount, extra: 0, method: 'كاش', type: 'قسط', by: 'من الإكسل', note: '' };
+}
+function buildXlPlan(data){
+  var byN = {}; S.contracts.forEach(function(c){ byN[c.n] = c; });
+  var claimed = {}, plan = { made: data.made, newC: [], upd: [], payAdds: 0, paySum: 0, review: [], skipped: [], cat: 0, nums: 0, perms: 0, ext: 0 };
+  var rows = data.contracts || [], pending = [];
+  rows.forEach(function(r, i){
+    var c = r.hint && byN[r.hint];
+    if (c && !claimed[c.n] && xlScore(r, c)) { claimed[c.n] = 1; pending.push([r, c]); } else pending.push([r, null]);
+  });
+  pending.forEach(function(pr){
+    if (pr[1]) return;
+    var r = pr[0], best = null, bs = 0;
+    S.contracts.forEach(function(c){ if (claimed[c.n]) return; var sc = xlScore(r, c); if (sc > bs){ bs = sc; best = c; } });
+    if (best){ claimed[best.n] = 1; pr[1] = best; }
+  });
+  var nextN = 1000; S.contracts.forEach(function(c){ if (c.n >= nextN) nextN = c.n + 1; });
+  pending.forEach(function(pr){
+    var r = pr[0], c = pr[1];
+    if (!c){
+      if (!(r.total > 0) || !(r.months > 0)){ plan.skipped.push(r.name + ' (' + r.cat + ')'); return; }
+      var n = nextN++;
+      var nc = { n: n, cat: r.cat, name: r.name, phone: r.phone || '', nid: '', device: r.device || '', cash: r.cash || 0, down: r.down || 0, total: r.total,
+                 months: r.months, first: r.first || r.sold || iso(today0()), sold: r.sold || r.first || iso(today0()), gname: r.gname || '', gphone: r.gphone || '',
+                 gift: '', notes: r.notes || '', rev: 1, imp: 1, token: newToken(),
+                 perms: (r.perms || []).map(function(k, j){ return { id: 'q' + j, date: '', inst: k, why: 'من الإكسل', by: '' }; }),
+                 ext: r.other > 0 ? [{ id: 'e0', date: r.sold || r.first || iso(today0()), item: 'مشتريات أخرى (من الإكسل)', amount: r.other, note: '' }] : [] };
+      if (r.plan) nc.plan = r.plan;
+      var ps = (r.pays || []).map(function(x){ return xlPayDoc(n, x); });
+      plan.newC.push({ c: nc, pays: ps }); plan.payAdds += ps.length; ps.forEach(function(p){ plan.paySum += p.amount; });
+      return;
+    }
+    var u = { c: c, set: {}, nums: {}, pays: [], perms: [], ext: null, note: [] };
+    if (r.cat && c.cat !== r.cat){ u.set.cat = r.cat; plan.cat++; }
+    ['phone', 'device', 'gname', 'gphone', 'notes', 'sold', 'first'].forEach(function(f){ if (!c[f] && r[f]) u.set[f] = r[f]; });
+    if (normName(c.name) !== normName(r.name)) u.nums.name = r.name;
+    ['total', 'months', 'down', 'cash'].forEach(function(f){ if (r[f] !== undefined && Math.abs((+c[f] || 0) - (+r[f] || 0)) > 0.5) u.nums[f] = r[f]; });
+    if (r.first && c.first && r.first !== c.first) u.nums.first = r.first;
+    if (JSON.stringify(c.plan || null) !== JSON.stringify(r.plan || null) && (r.plan || c.plan)) u.nums.plan = r.plan || null;
+    if (Object.keys(u.nums).length) plan.nums++;
+    var mp = matchPays(c, r), have = {}; S.pays.forEach(function(p){ have[p.id] = 1; });
+    u.pays = mp.add.map(function(x){ return xlPayDoc(c.n, x); }).filter(function(p){ return !have[p.id]; });
+    if (mp.review) plan.review.push(c.name + ' #' + c.n + ': الإكسل فيه ' + fmt(mp.review) + ' جنيه زيادة بتواريخ مختلفة عن التطبيق');
+    plan.payAdds += u.pays.length; u.pays.forEach(function(p){ plan.paySum += p.amount; });
+    var hasP = {}; (c.perms || []).forEach(function(x){ hasP[x.inst] = 1; });
+    u.perms = (r.perms || []).filter(function(k){ return !hasP[k]; }); plan.perms += u.perms.length;
+    var oldExt = 0, hadExt = false;
+    (c.ext || []).forEach(function(x){ if (String(x.item || '').indexOf('مشتريات أخرى') === 0){ oldExt += +x.amount || 0; hadExt = true; } });
+    if (hadExt || c.n > 1156){
+      var dExt = round2((r.other || 0) - oldExt);
+      if (dExt > 0.5){ u.ext = { id: 'e' + Date.now().toString(36) + c.n, date: iso(today0()), item: 'مشتريات أخرى (تحديث من الإكسل)', amount: dExt, note: '' }; plan.ext++; }
+      else if (dExt < -0.5) plan.review.push(c.name + ' #' + c.n + ': المشتريات الأخرى في الإكسل أقل من التطبيق بـ ' + fmt(-dExt));
+    }
+    if (Object.keys(u.set).length || Object.keys(u.nums).length || u.pays.length || u.perms.length || u.ext) plan.upd.push(u);
+  });
+  return plan;
+}
+function xlPlanHtml(p){
+  var h = '<div class="just" style="display:block;margin-top:10px"><b>اللي هيتعمل (ملف ' + fmtISO(p.made) + '):</b>' +
+    row('عقود جديدة', p.newC.length) + row('دفعات جديدة', p.payAdds) + row('مجموعها', Math.round(p.paySum)) +
+    row('عقود اتنقلت تصنيف', p.cat) + row('عقود أرقامها اتغيرت في الإكسل', p.nums) + row('أذونات جديدة', p.perms) + row('مشتريات أخرى جديدة', p.ext) + '</div>';
+  if (p.nums) h += '<label style="display:flex;gap:8px;align-items:center;margin-top:10px"><input type="checkbox" id="xl-nums"' + (S.xlNums === false ? '' : ' checked') + '> حدّث الاسم والمبلغ والشهور والخطة من الإكسل (' + p.nums + ' عقد)</label>' +
+    '<details style="margin-top:6px"><summary>شوف الاختلافات</summary><ul class="pay-list">' + p.upd.filter(function(u){ return Object.keys(u.nums).length; }).slice(0, 80).map(function(u){
+      return '<li><div class="pi"><b>' + esc(u.c.name) + ' #' + u.c.n + '</b><small>' + Object.keys(u.nums).map(function(k){
+        var from = k === 'plan' ? planText(u.c) : (k === 'first' ? u.c.first : u.c[k]), to = k === 'plan' ? (u.nums.plan ? u.nums.plan.map(function(x){ return x.m + '×' + x.a; }).join(' + ') : 'ثابت') : u.nums[k];
+        return ({ name: 'الاسم', total: 'إجمالي القسط', months: 'الشهور', down: 'المقدم', cash: 'الكاش', first: 'أول قسط', plan: 'الخطة' })[k] + ': ' + esc(String(from)) + ' ← ' + esc(String(to));
+      }).join(' · ') + '</small></div></li>';
+    }).join('') + '</ul></details>';
+  if (p.newC.length) h += '<details style="margin-top:6px"><summary>العقود الجديدة (' + p.newC.length + ')</summary><ul class="pay-list">' + p.newC.map(function(x){
+    return '<li><div class="pi"><b>' + esc(x.c.name) + '</b><small>' + esc(x.c.cat) + ' · ' + fmt(x.c.total) + ' على ' + x.c.months + ' شهر · ' + x.pays.length + ' دفعة</small></div></li>'; }).join('') + '</ul></details>';
+  if (p.review.length || p.skipped.length) h += '<details style="margin-top:6px" open><summary>محتاج مراجعة بإيدك (' + (p.review.length + p.skipped.length) + ')</summary><p class="sub">دول مش هيتغيروا. راجعهم وسجّل اللي ناقص بنفسك.</p><ul class="pay-list">' +
+    p.review.concat(p.skipped.map(function(x){ return x + ': مفيش مبلغ قسط أو عدد شهور في الإكسل'; })).map(function(t){ return '<li><div class="pi"><small>' + esc(t) + '</small></div></li>'; }).join('') + '</ul></details>';
+  h += '<div class="actions"><button type="button" class="btn primary" data-act="xlApply"' + (S.xlBusy ? ' disabled' : '') + '>' + (S.xlBusy || 'طبّق التحديث') + '</button><button type="button" class="btn ghost" data-act="xlCancel">إلغاء</button></div>';
+  return h;
+}
+function applyXlPlan(){
+  var p = S.xlPlan; if (!p || S.xlBusy) return;
+  var nums = !$('xl-nums') || $('xl-nums').checked, ops = [], touched = [];
+  p.upd.forEach(function(u){
+    var c = u.c, changed = false;
+    Object.keys(u.set).forEach(function(k){ c[k] = u.set[k]; changed = true; });
+    if (nums) Object.keys(u.nums).forEach(function(k){ if (k === 'plan'){ if (u.nums.plan) c.plan = u.nums.plan; else delete c.plan; } else c[k] = u.nums[k]; changed = true; });
+    u.perms.forEach(function(k){ c.perms = c.perms || []; c.perms.push({ id: uid(), date: '', inst: k, why: 'من الإكسل', by: '' }); changed = true; });
+    if (u.ext){ c.ext = c.ext || []; c.ext.push(u.ext); changed = true; }
+    if (changed){ c.rev = Date.now(); ops.push(['contracts/' + c.n, contractBody(c)]); }
+    u.pays.forEach(function(x){ ops.push(['payments/' + x.id, x]); S.pays.push(x); });
+    if (changed || u.pays.length) touched.push(c);
+  });
+  p.newC.forEach(function(x){
+    S.contracts.push(x.c); ops.push(['contracts/' + x.c.n, contractBody(x.c)]);
+    x.pays.forEach(function(pp){ ops.push(['payments/' + pp.id, pp]); S.pays.push(pp); });
+    touched.push(x.c);
+  });
+  rebuildPayMap();
+  var i = 0, total = ops.length;
+  function done(){
+    touched.forEach(function(c){ schedulePortal(c); });
+    S.set.xlUpdated = p.made; saveSettings();
+    S.xlBusy = null; S.xlPlan = null; renderAll(); toast('خلص التحديث: ' + p.newC.length + ' عقد جديد و ' + p.payAdds + ' دفعة');
+  }
+  if (!total){ done(); return; }
+  (function next(){
+    if (i >= total){ done(); return; }
+    var chunk = ops.slice(i, i + 400); i += 400;
+    S.xlBusy = 'جاري الحفظ ' + Math.min(i, total) + ' من ' + total; renderAll();
+    FB.batchSet(chunk).then(next).catch(function(){ S.xlBusy = null; renderAll(); toast('التحديث وقف في النص. اختار الملف تاني ودوس طبّق، وهيكمل من غير تكرار.'); });
+  })();
+}
+
 /* ---------- QR ---------- */
 function tokensFor(c){
   var ph = waNum(c.phone), em = String(c.email || '').toLowerCase(), list = [];
@@ -812,6 +952,11 @@ function renderList(){
   if (isOwner() && S.mode === 'db' && !S.set.imported){
     h += '<div class="card" style="margin-top:14px"><h2>استيراد من ملف الإكسل</h2><p class="sub">بيجيب العقود والدفعات والأذونات من الإكسل مرة واحدة (اللي موجود قبل كده بيتسكب). بعد كده كل الإضافات بتبقى هنا بس.</p>' +
       '<label class="btn primary block" style="margin-bottom:0;text-align:center;cursor:pointer;' + (S.imp ? 'opacity:.6;pointer-events:none' : '') + '">' + (S.imp || 'اختار ملف البيانات (بيانات-الاستيراد.json)') + '<input type="file" accept=".json,application/json" data-s="impfile" style="display:none"></label></div>';
+  }
+  if (isOwner() && S.mode === 'db' && S.set.imported){
+    h += '<div class="card" style="margin-top:14px"><h2>تحديث من ملف الإكسل</h2><p class="sub">بيضيف العقود والدفعات الجديدة من ملف صاحب المحل من غير ما يكرر اللي موجود، وبيوريك كل حاجة قبل ما يحفظ.' +
+      (S.set.xlUpdated ? ' آخر تحديث: ملف ' + fmtISO(S.set.xlUpdated) + '.' : '') + '</p>' +
+      (S.xlPlan ? xlPlanHtml(S.xlPlan) : '<label class="btn block" style="margin-bottom:0;text-align:center;cursor:pointer">اختار ملف التحديث (.json)<input type="file" accept=".json,application/json" data-s="xlfile" style="display:none"></label>') + '</div>';
   }
   if (isOwner()) h += '<div class="card settings" style="margin-top:14px"><h2>الإعدادات</h2>' +
     '<label for="shop" class="lbl">اسم المحل</label><input id="shop" data-s="shop" type="text" value="' + esc(S.set.shop) + '">' +
@@ -1544,6 +1689,8 @@ $('main').addEventListener('click', function(e){
     FB.setDoc('drawer/' + S.bday, dw).catch(fail('مقدرتش أحفظ التقفيل! اتأكد من النت.')); renderAll(); toast('اتقفل اليوم'); return;
   }
   if (act === 'reclose'){ if (isOwner()){ S.confirm = 'reclose'; renderAll(); } return; }
+  if (act === 'xlApply'){ if (isOwner()) applyXlPlan(); return; }
+  if (act === 'xlCancel'){ S.xlPlan = null; renderAll(); return; }
   if (act === 'copyBox'){ copyText(boxText()); return; }
   if (act === 'repTab'){ S.repTab = btn.dataset.f; S.limit = 60; renderAll(); window.scrollTo(0, 0); return; }
   if (act === 'prPreset'){ S.prPreset = btn.dataset.f; S.limit = 60; renderAll(); return; }
@@ -1632,6 +1779,16 @@ $('main').addEventListener('keydown', function(e){
 });
 $('main').addEventListener('change', function(e){
   var t = e.target, s = t.dataset.s;
+  if (s === 'xlfile'){
+    var xf = t.files && t.files[0]; if (!xf || !isOwner()) return;
+    var xr = new FileReader();
+    xr.onload = function(){
+      var data; try { data = JSON.parse(String(xr.result)); } catch(e2){ toast('الملف مش سليم.'); return; }
+      if (data.kind !== 'aqsat-xl-update'){ toast('ده مش ملف تحديث. اطلب ملف التحديث الجديد.'); return; }
+      S.xlPlan = buildXlPlan(data); renderAll();
+    };
+    xr.readAsText(xf, 'utf-8'); return;
+  }
   if (s === 'impfile'){ var f = t.files && t.files[0]; if (!f) return; var r = new FileReader(); r.onload = function(){ runImport(String(r.result)); }; r.onerror = function(){ toast('مقدرتش أقرا الملف.'); }; r.readAsText(f, 'utf-8'); return; }
   if (s === 'cat'){ S.cat = t.value; S.limit = 60; renderAll(); }
   else if (s === 'shop'){ if (!isOwner()) return; S.set.shop = t.value.trim() || 'محل الموبايلات'; saveSettings(); toast('اتحفظ'); }
