@@ -1655,9 +1655,25 @@ function earlyHtml(c, k){
 /* ---------- the safe (cash), the transfers wallet (Vodafone Cash / InstaPay on the owner's phone) and suppliers ---------- */
 var ACCT = { safe: 'الخزنة', xfer: 'التحويلات' };
 var MOVE_KINDS = [
-  ['cap', 'رأس مال داخل', 'in'], ['own', 'سحب لصاحب المحل', 'out'], ['exp', 'مصروف من الخزنة', 'out'], ['zak', 'زكاة', 'out'],
-  ['sw', 'نقل فلوس بين الخزنة والتحويلات', 'move'], ['oin', 'فلوس داخلة (أخرى)', 'in'], ['oout', 'فلوس خارجة (أخرى)', 'out']
+  ['pw', 'سحب لشريك (على حسابه)', 'out'], ['pd', 'شريك رجّع / حط فلوس', 'in'],
+  ['sw', 'تسييل: كاش قصاد تحويل', 'move'], ['cap', 'رأس مال داخل', 'in'], ['exp', 'مصروف من الخزنة', 'out'], ['zak', 'زكاة', 'out'],
+  ['oin', 'فلوس داخلة (أخرى)', 'in'], ['oout', 'فلوس خارجة (أخرى)', 'out']
 ];
+var OLD_KINDS = [['own', 'سحب لصاحب المحل', 'out']];
+var PARTNER_KINDS = { pw: 1, pd: 1, sw: 1 };
+function partners(){ return (S.set.partners || []).slice(); }
+function partnerById(id){ var l = S.set.partners || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
+function partnerAccount(id){
+  var took = 0, back = 0, rows = [];
+  S.moves.forEach(function(m){
+    if (m.pid !== id) return;
+    if (m.kind === 'pw') took += +m.amount || 0;
+    else if (m.kind === 'pd') back += +m.amount || 0;
+    rows.push(m);
+  });
+  rows.sort(function(a, b){ return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
+  return { took: round2(took), back: round2(back), bal: round2(took - back), rows: rows };
+}
 // zakat money other people hand to the owner to distribute for them: a debt on the shop until it is all paid out, never part of the profit
 var TRUST_KINDS = [['tin', 'زكاة أمانة داخلة', 'in'], ['tout', 'صرف من زكاة أمانة', 'out']];
 function trustAccounts(){
@@ -1671,7 +1687,7 @@ function trustAccounts(){
   return Object.keys(by).map(function(k){ var r = by[k]; r.left = round2(r.got - r.out); r.rows.sort(function(a, b){ return a.date < b.date ? 1 : -1; }); return r; })
     .sort(function(a, b){ return b.left - a.left; });
 }
-function kindOf(k){ var all = MOVE_KINDS.concat(TRUST_KINDS); for (var i = 0; i < all.length; i++) if (all[i][0] === k) return all[i]; return [k, k, 'out']; }
+function kindOf(k){ var all = MOVE_KINDS.concat(TRUST_KINDS, OLD_KINDS); for (var i = 0; i < all.length; i++) if (all[i][0] === k) return all[i]; return [k, k, 'out']; }
 function acctOpen(a){ var o = (S.set.acctOpen || {})[a] || {}; return { amount: +o.amount || 0, date: o.date || '2000-01-01' }; }
 function acctLedger(a){
   // every movement on one account, oldest first: {date, amt(+/-), label, by}
@@ -1713,10 +1729,17 @@ function moneyPair(prefix){
   return '<div class="field" style="margin:0"><label for="' + prefix + '-cash">من الخزنة (كاش)</label><input id="' + prefix + '-cash" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
          '<div class="field" style="margin:0"><label for="' + prefix + '-xfer">من التحويلات</label><input id="' + prefix + '-xfer" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>';
 }
+function moveHint(k){
+  return {
+    pw: 'الفلوس بتطلع من الخزنة (أو التحويلات) وبتتسجل على حساب الشريك. مش مصروف ومش بتقلل الربح.',
+    pd: 'الشريك رجّع فلوس كان سحبها أو حط فلوس في المحل. بتدخل الخزنة (أو التحويلات) وبتتخصم من اللي عليه.',
+    sw: 'حد أخد كاش من الخزنة وبعت نفس المبلغ تحويل (أو العكس). اختار الحساب اللي الفلوس طالعة منه، والمبلغ بيدخل التاني. مبيأثرش على حساب حد. لو التحويل لسه ما وصلش، سجّلها «سحب لشريك» ولما يبعت سجّل «شريك رجّع» في التحويلات.'
+  }[k] || 'تسليم الدرج بيدخل الخزنة لوحده من تقفيل الدرج، والتحويلات من الأقساط والبيع بتدخل لوحدها.';
+}
 function renderSafe(){
   var h = tabs('safe'), own = isOwner(), tab = S.safeTab || 'safe';
   if (S.safeErr) h += '<p class="note" style="color:var(--bad)">قاعدة البيانات رافضة الخزنة. ' + (own ? 'لازم تضيف قواعد الحماية الجديدة في Firebase (Firestore ← Rules).' : 'بلّغ صاحب المحل.') + '</p>';
-  h += '<div class="filters">' + [['safe', 'الخزنة والتحويلات'], ['xrev', 'مراجعة التحويلات'], ['sup', 'التجار'], ['trust', 'زكاة الأمانات']].filter(function(t){ return own || t[0] !== 'xrev'; }).map(function(t){
+  h += '<div class="filters">' + [['safe', 'الخزنة والتحويلات'], ['xrev', 'مراجعة التحويلات'], ['part', 'الشركاء'], ['sup', 'التجار'], ['trust', 'زكاة الأمانات']].filter(function(t){ return own || (t[0] !== 'xrev' && t[0] !== 'part'); }).map(function(t){
     return '<button type="button" data-act="safeTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
   if (tab === 'safe'){
     if (own){
@@ -1728,8 +1751,10 @@ function renderSafe(){
       '<div class="field" style="margin:0"><label for="mv-acct">من / في</label><select id="mv-acct"><option value="safe">الخزنة (كاش)</option><option value="xfer">التحويلات</option></select></div>' +
       '<div class="field" style="margin:0"><label for="mv-amt">المبلغ</label><input id="mv-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
       '<div class="field" style="margin:0"><label for="mv-date">التاريخ</label><input id="mv-date" type="date" value="' + iso(today0()) + '"></div>' +
+      '<div class="field wide" id="mv-pw-wrap" style="margin:0"><label for="mv-pid">الشريك</label><select id="mv-pid"><option value="">' + (partners().length ? '— اختار —' : 'لسه مفيش شركاء، صاحب المحل يضيفهم من تبويب «الشركاء»') + '</option>' +
+        partners().map(function(x){ return '<option value="' + esc(x.id) + '">' + esc(x.name) + '</option>'; }).join('') + '</select></div>' +
       '<div class="field wide" style="margin:0"><label for="mv-note">ملاحظة</label><input id="mv-note" type="text"></div></div>' +
-      '<p class="sub" style="margin:0 0 8px">«نقل فلوس»: اختار الحساب اللي الفلوس طالعة منه، وهتدخل الحساب التاني. تسليم الدرج بيدخل الخزنة لوحده من تقفيل الدرج، والتحويلات من الأقساط والبيع بتدخل لوحدها.</p>' +
+      '<p class="sub" id="mv-hint" style="margin:0 0 8px">' + moveHint('pw') + '</p>' +
       '<button type="button" class="btn primary block" style="margin-bottom:0" data-act="addMove">تسجيل الحركة</button></div>';
     ['safe', 'xfer'].forEach(function(a){
       var lg = acctLedger(a), list = lg.list.filter(function(x){ return own || (x.mid && S.moves.some(function(m){ return m.id === x.mid && m.byId === S.user.id; })); });
@@ -1762,6 +1787,28 @@ function renderSafe(){
     h += '<div class="card"><h2>مطابقة الرصيد</h2>' + row('الرصيد المفروض آخر اليوم', bal) +
       '<div class="field" style="margin-top:8px"><label for="x-actual">الرصيد الحقيقي على الموبايل</label><input id="x-actual" data-s="xactual" type="number" inputmode="decimal" value="' + (actual !== undefined ? esc(actual) : '') + '"></div>' +
       (actual !== undefined ? '<div class="rep-row"><span>' + (actual - bal < 0 ? 'ناقص' : actual - bal > 0 ? 'زيادة' : 'مظبوط') + '</span><b style="color:' + (Math.abs(actual - bal) < 1 ? 'var(--good)' : 'var(--bad)') + '">' + fmt(Math.abs(round2(actual - bal))) + '</b></div>' : '') + '</div>';
+  }
+  if (tab === 'part' && own){
+    var pl = partners(), totTook = 0;
+    h += '<p class="note" style="margin-top:0">حساب كل شريك في المحل: اللي سحبه من الخزنة أو التحويلات بيتسجل عليه، واللي رجّعه بيتخصم. السحب ده مش مصروف ومش بيقلل ربح المحل.</p>';
+    pl.forEach(function(x){ totTook += partnerAccount(x.id).bal; });
+    if (pl.length) h += '<div class="tiles" style="grid-template-columns:1fr 1fr"><div class="tile late"><span>إجمالي اللي على الشركاء</span><b>' + fmt(totTook) + '</b></div><div class="tile"><span>عدد الشركاء</span><b>' + pl.length + '</b></div></div>';
+    pl.forEach(function(x){
+      var pa = partnerAccount(x.id), ck = 'delPartner:' + x.id;
+      h += '<div class="card"><div class="c-top"><h2 style="margin:0">' + esc(x.name) + '</h2><b style="color:' + (pa.bal > 0 ? 'var(--bad)' : 'var(--good)') + '">' + (pa.bal >= 0 ? 'عليه ' + fmt(pa.bal) : 'ليه ' + fmt(-pa.bal)) + '</b></div>' +
+        row('سحب', pa.took) + row('رجّع / حط', pa.back) +
+        (pa.rows.length ? '<details><summary>الحركات (' + pa.rows.length + ')</summary><ul class="pay-list">' + pa.rows.map(function(m){
+          var sign = m.kind === 'pw' ? '− ' : m.kind === 'pd' ? '+ ' : '⇄ ';
+          var where = m.kind === 'sw' ? 'تسييل · ' + ACCT[m.from] + ' ← ' + ACCT[m.to] : (m.kind === 'pw' ? 'سحب من ' + ACCT[m.from] : 'دخل ' + ACCT[m.to]);
+          return '<li><div class="pi"><b>' + sign + fmt(m.amount) + '</b><small>' + where + ' · ' + fmtISO(m.date) + (m.note ? ' · ' + esc(m.note) : '') + (m.by ? ' · ' + esc(m.by) : '') + '</small></div>' + delBtn('delMove', m.id) + '</li>';
+        }).join('') + '</ul></details>' : '<p class="empty" style="margin:8px 0 0">لسه مفيش حركة.</p>') +
+        (!pa.rows.length ? '<button type="button" class="btn small danger" style="margin:8px 0 0" data-act="delPartner" data-p="' + esc(x.id) + '">' + (S.confirm === ck ? 'تأكيد الحذف؟' : 'حذف الشريك') + '</button>' : '') + '</div>';
+    });
+    var old = S.moves.filter(function(m){ return m.kind === 'own'; });
+    if (old.length){ var os = 0; old.forEach(function(m){ os += +m.amount || 0; });
+      h += '<div class="card"><h2>سحب لصاحب المحل (قبل الشركاء)</h2>' + row('الإجمالي', os) + '<p class="sub" style="margin:0">حركات اتسجلت قبل ما يبقى فيه حساب لكل شريك. لو عايزها على حساب شريك، امسحها من حركة الخزنة وسجّلها تاني «سحب لشريك».</p></div>'; }
+    h += '<div class="card"><h2>شريك جديد</h2><div class="field" style="margin:0 0 10px"><label for="pt-name">الاسم</label><input id="pt-name" type="text" placeholder="مثلاً: صاحب المحل"></div>' +
+      '<button type="button" class="btn block" style="margin-bottom:0" data-act="addPartner">إضافة الشريك</button></div>';
   }
   if (tab === 'trust'){
     var ta = trustAccounts(), owe = 0; ta.forEach(function(r){ owe += Math.max(0, r.left); });
@@ -2023,10 +2070,26 @@ $('main').addEventListener('click', function(e){
   }
   if (act === 'reclose'){ if (isOwner()){ S.confirm = 'reclose'; renderAll(); } return; }
   if (act === 'safeTab'){ S.safeTab = btn.dataset.f; S.supId = null; S.confirm = null; renderAll(); window.scrollTo(0, 0); return; }
+  if (act === 'addPartner'){
+    if (!isOwner()) return;
+    var pn = $('pt-name').value.trim(); if (!pn){ toast('اكتب اسم الشريك'); return; }
+    if (partners().some(function(x){ return normName(x.name) === normName(pn); })){ toast('الاسم ده موجود'); return; }
+    S.set.partners = partners().concat([{ id: uid(), name: pn }]); saveSettings(); renderAll(); toast('اتضاف ' + pn); return;
+  }
+  if (act === 'delPartner'){
+    if (!isOwner()) return;
+    var dpk = 'delPartner:' + btn.dataset.p;
+    if (S.confirm !== dpk){ S.confirm = dpk; renderAll(); return; }
+    if (partnerAccount(btn.dataset.p).rows.length){ S.confirm = null; toast('عليه حركات، مينفعش يتمسح'); renderAll(); return; }
+    S.set.partners = partners().filter(function(x){ return x.id !== btn.dataset.p; }); S.confirm = null; saveSettings(); renderAll(); return;
+  }
   if (act === 'addMove'){
     var mk = $('mv-kind').value, ma = numIn('mv-amt'), md = $('mv-date').value, acc = $('mv-acct').value, kd = kindOf(mk);
     if (!ma || !md){ toast('اكتب المبلغ والتاريخ'); return; }
+    var pid = ($('mv-pid') || {}).value || '', ptn = pid && partnerById(pid);
+    if ((mk === 'pw' || mk === 'pd') && !ptn){ toast('اختار الشريك'); return; }
     var mv = { id: uid(), date: md, kind: mk, amount: ma, note: $('mv-note').value.trim(), by: S.user.name, byId: S.user.id };
+    if (ptn && PARTNER_KINDS[mk]){ mv.pid = pid; mv.person = ptn.name; }
     if (kd[2] === 'in') mv.to = acc; else if (kd[2] === 'out') mv.from = acc; else { mv.from = acc; mv.to = acc === 'safe' ? 'xfer' : 'safe'; }
     S.moves.push(mv); FB.setDoc('safeMoves/' + mv.id, mv).catch(fail('مقدرتش أحفظ الحركة! اتأكد من النت.')); renderAll(); toast('اتسجلت الحركة'); return;
   }
@@ -2194,6 +2257,11 @@ $('main').addEventListener('keydown', function(e){
 $('main').addEventListener('change', function(e){
   var t = e.target, s = t.dataset.s;
   if (t.dataset.split){ var w = $(t.dataset.split); if (w) w.hidden = t.value !== SPLIT; return; }
+  if (t.id === 'mv-kind'){
+    var pw = $('mv-pw-wrap'); if (pw) pw.hidden = !PARTNER_KINDS[t.value];
+    var lb = pw && pw.querySelector('label'); if (lb) lb.textContent = t.value === 'sw' ? 'مين (لو شريك، اختياري)' : 'الشريك';
+    var hn = $('mv-hint'); if (hn) hn.textContent = moveHint(t.value); return;
+  }
   if (t.dataset.fl && (t.type === 'checkbox' || t.tagName === 'SELECT')){
     S.fl[t.dataset.fl] = t.type === 'checkbox' ? t.checked : t.value; S.limit = 60; saveFl(); renderAll(); return;
   }
