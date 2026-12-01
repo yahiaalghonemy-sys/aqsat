@@ -268,10 +268,12 @@ function calc(c){
   var Y = 0, Z = 0, settled = false;
   pays.forEach(function(p){ Y += +p.amount || 0; Z += +p.extra || 0; if (p.type === 'تسوية') settled = true; });
   var AA = 0; ext.forEach(function(x){ AA += +x.amount || 0; });
-  var X = 0;
-  if (bg && bg < today) X = Math.min(K, monthsFull(bg, new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)) + 1);
-  if (X < 0) X = 0;
-  var AO = (X > 0 && perms.some(function(p){ return p.inst === X; })) ? 1 : 0;
+  var X = 0, Xraw = 0;
+  if (bg && bg < today) Xraw = monthsFull(bg, new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)) + 1;
+  if (Xraw < 0) Xraw = 0;
+  X = Math.min(K, Xraw);
+  /* the permission only covers its own month; once the contract runs past its last month, nothing is excused */
+  var AO = (Xraw > 0 && Xraw <= K && perms.some(function(p){ return p.inst === Xraw; })) ? 1 : 0;
   var BI = Math.max(0, X - AO);
   var AB = Math.min(AA, Z + Math.max(0, Y - Z - cum[Math.min(BI, K)]));
   var AC = Y - AB;
