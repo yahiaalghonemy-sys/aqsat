@@ -1156,7 +1156,8 @@ function renderDetail(c){
     '<div><span>المقدم</span><b>' + fmt(c.down) + '</b></div>' +
     (isOwner() && profitRatio(c) !== null ? '<div><span>ربح التقسيط</span><b>' + fmt(contractPremium(c)) + ' (' + Math.round(profitRatio(c) * 100) + '% من كل قسط)</b></div>' : '') +
     (c.sold ? '<div><span>تاريخ البيع</span><b>' + fmtISO(c.sold) + '</b></div>' : '') +
-    (k.extras ? '<div><span>إضافات على الحساب</span><b>' + fmt(k.extras) + '</b></div>' : '') +
+    (k.extras ? '<div><span>إضافات على الحساب</span><b>' + fmt(k.extras) + '</b></div><div><span>اتدفع من الإضافات</span><b>' + fmt(k.extrasPaid) +
+      (k.extras - k.extrasPaid > 0.5 ? ' <small style="color:var(--bad)">(باقي ' + fmt(round2(k.extras - k.extrasPaid)) + ')</small>' : ' <small style="color:var(--good)">(خلصت)</small>') + '</b></div>' : '') +
     (c.gname || c.gphone ? '<div class="wide"><span>الضامن</span><b style="font-weight:500">' + esc(c.gname || '') + (c.gphone ? ' · <a href="tel:' + esc(c.gphone) + '" dir="ltr">' + esc(c.gphone) + '</a>' : '') + '</b></div>' : '') +
     (c.email ? '<div class="wide"><span>جيميل العميل</span><b dir="ltr" style="font-weight:500">' + esc(c.email) + '</b></div>' : '') +
     (c.nid ? '<div class="wide"><span>الرقم القومي</span><b dir="ltr" style="font-weight:500">' + esc(c.nid) + '</b></div>' : '') +
