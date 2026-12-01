@@ -967,10 +967,10 @@ function renderList(){
 
 var METHODS = ['كاش', 'فودافون كاش', 'إنستاباي'];
 function newDraft(c){
-  if (c) return { editId: c.n, name: c.name, phone: c.phone || '', nid: c.nid || '', device: c.device || '', cash: String(c.cash || ''), down: String(c.down || 0), cost: c.cost ? String(c.cost) : '',
+  if (c) return { editId: c.n, name: c.name, phone: c.phone || '', nid: c.nid || '', device: c.device || '', cash: String(c.cash || ''), down: String(c.down || 0),
                   total: String(c.total), months: String(c.months), plan: (c.plan && c.plan.length) ? c.plan.map(function(x){ return x.m + '×' + x.a; }).join(' + ') : '', first: c.first || '', sold: c.sold || '', gname: c.gname || '', gphone: c.gphone || '', email: c.email || '', notes: c.notes || '' };
   var n = edate(today0(), 1); n.setDate(1);
-  return { editId: null, name: '', phone: '', nid: '', device: '', cash: '', down: '', cost: '', total: '', months: '10', plan: '', first: iso(n), sold: iso(today0()), gname: '', gphone: '', email: '', notes: '' };
+  return { editId: null, name: '', phone: '', nid: '', device: '', cash: '', down: '', total: '', months: '10', plan: '', first: iso(n), sold: iso(today0()), gname: '', gphone: '', email: '', notes: '' };
 }
 function parsePlan(t){
   var out = [], re = /(\d+)\s*[Mm]?\s*[*x×X]\s*(\d+(?:\.\d+)?)/g, m;
@@ -997,7 +997,6 @@ function renderForm(){
     fld('device', 'الجهاز', 'device', d) +
     fld('email', 'جيميل العميل (عشان يشوف كشف حسابه)', 'email', d, 'type="email" dir="ltr" style="text-align:right" autocomplete="off"') +
     '<div class="two">' + fld('cash', 'السعر الكاش', 'cash', d, num) + fld('down', 'المقدم', 'down', d, num) + '</div>' +
-    (isOwner() ? fld('cost', 'سعر الشرا (للجرد · مش بيظهر للعميل)', 'cost', d, num) : '') +
     '<div class="two">' + fld('total', 'إجمالي القسط', 'total', d, num) + fld('months', 'عدد الشهور', 'months', d, 'type="number" inputmode="numeric" min="1" max="60" step="1"') + '</div>' +
     fld('plan', 'أقساط مش ثابتة؟ اكتب الخطة (اختياري)', 'plan', d, 'type="text" dir="ltr" style="text-align:right" placeholder="1×2500 + 8×1250"') +
     '<p class="sub" style="margin:-6px 0 12px">لو كتبت خطة بيتحسب الإجمالي وعدد الشهور منها وبيتجاهل الخانتين اللي فوق.</p>' +
@@ -1037,7 +1036,7 @@ function renderDetail(c){
     '<div><span>آخر دفعة</span><b>' + (k.last ? fmtISO(k.last) : '-') + '</b></div>' +
     '<div><span>السعر الكاش</span><b>' + fmt(c.cash) + '</b></div>' +
     '<div><span>المقدم</span><b>' + fmt(c.down) + '</b></div>' +
-    (isOwner() && c.cost ? '<div><span>سعر الشرا</span><b>' + fmt(c.cost) + '</b></div><div><span>ربح العقد</span><b>' + fmt((+c.down || 0) + (+c.total || 0) - c.cost) + ' (' + Math.round(profitRatio(c) * 100) + '%)</b></div>' : '') +
+    (isOwner() && profitRatio(c) !== null ? '<div><span>ربح التقسيط</span><b>' + fmt(contractPremium(c)) + ' (' + Math.round(profitRatio(c) * 100) + '% من كل قسط)</b></div>' : '') +
     (c.sold ? '<div><span>تاريخ البيع</span><b>' + fmtISO(c.sold) + '</b></div>' : '') +
     (k.extras ? '<div><span>إضافات على الحساب</span><b>' + fmt(k.extras) + '</b></div>' : '') +
     (c.gname || c.gphone ? '<div class="wide"><span>الضامن</span><b style="font-weight:500">' + esc(c.gname || '') + (c.gphone ? ' · <a href="tel:' + esc(c.gphone) + '" dir="ltr">' + esc(c.gphone) + '</a>' : '') + '</b></div>' : '') +
@@ -1153,7 +1152,7 @@ function dayText(){
 
 /* ---------- the drawer: cash sales, expenses, end-of-day close ---------- */
 var SALE_TYPES = ['موبايل', 'إكسسوار', 'أخرى'];
-var EXP_CATS = ['أكل وشاي', 'مواصلات', 'كهربا ومية', 'إيجار', 'مرتبات', 'صيانة', 'كروت شحن', 'أخرى'];
+var EXP_CATS = ['زكاة', 'أكل وشاي', 'مواصلات', 'كهربا ومية', 'إيجار', 'مرتبات', 'صيانة', 'كروت شحن', 'أخرى'];
 function isCashMethod(m){ return !m || m === 'كاش'; }
 function mineOrOwner(x){ return isOwner() || x.byId === (S.user && S.user.id); }
 function openingFor(d){
@@ -1184,12 +1183,11 @@ function renderBox(){
     '<div class="field" style="margin:0"><label for="cs-type">النوع</label><select id="cs-type">' + opts(SALE_TYPES) + '</select></div>' +
     '<div class="field" style="margin:0"><label for="cs-item">الصنف</label><input id="cs-item" type="text" placeholder="مثلاً: سماعة بلوتوث"></div>' +
     '<div class="field" style="margin:0"><label for="cs-amt">سعر البيع</label><input id="cs-amt" type="number" inputmode="decimal" min="0"></div>' +
-    '<div class="field" style="margin:0"><label for="cs-cost">سعر الشرا (للجرد)</label><input id="cs-cost" type="number" inputmode="decimal" min="0" placeholder="اختياري"></div>' +
     '<div class="field" style="margin:0"><label for="cs-method">طريقة الدفع</label><select id="cs-method">' + opts(METHODS) + '</select></div>' +
     '<div class="field" style="margin:0"><label for="cs-note">ملاحظات</label><input id="cs-note" type="text"></div>' +
     '</div><button type="button" class="btn primary block" style="margin-bottom:0" data-act="addCash">تسجيل البيعة</button>';
   if (sales.length) h += '<ul class="pay-list" style="margin-top:10px">' + sales.map(function(x){
-    return '<li><div class="pi"><b>' + fmt(x.amount) + ' جنيه · ' + esc(x.item || x.type) + '</b><small>' + esc(x.type) + (x.method && x.method !== 'كاش' ? ' · ' + esc(x.method) : '') + (x.by ? ' · ' + esc(x.by) : '') + (isOwner() && x.cost ? ' · شرا ' + fmt(x.cost) : '') + '</small></div>' +
+    return '<li><div class="pi"><b>' + fmt(x.amount) + ' جنيه · ' + esc(x.item || x.type) + '</b><small>' + esc(x.type) + (x.method && x.method !== 'كاش' ? ' · ' + esc(x.method) : '') + (x.by ? ' · ' + esc(x.by) : '') + '' + '</small></div>' +
       (isOwner() ? delBtn('delCash', x.id) : '') + '</li>';
   }).join('') + '</ul>';
   h += '</div>';
@@ -1327,23 +1325,26 @@ function dashHtml(rows){
 }
 
 /* ---------- semi-annual stock-take: profit realised in proportion to the money collected ---------- */
+function contractPremium(c){
+  // the shop's profit on an installment contract: what the installments add on top of the cash price (cash price = cost)
+  return round2((+c.total || 0) - Math.max(0, (+c.cash || 0) - (+c.down || 0)));
+}
 function profitRatio(c){
-  var rev = (+c.down || 0) + (+c.total || 0), cost = +c.cost || 0;
-  return (cost > 0 && rev > 0) ? (rev - cost) / rev : null;
+  var tot = +c.total || 0;
+  if (!(tot > 0) || !(+c.cash > 0)) return null;
+  return contractPremium(c) / tot;
 }
 function contractProfit(c, from, to){
-  // profit that came in between from..to (inclusive ISO dates); each collected pound carries the contract's profit share,
-  // and a settlement realises whatever profit is left after its discount
-  var ratio = profitRatio(c), r = { got: 0, coll: 0, pending: 0 };
+  // profit that came in between from..to: each installment pound carries premium/total; the down payment carries none;
+  // a settlement realises whatever premium is left after its discount
+  var ratio = profitRatio(c), r = { got: 0, coll: 0 };
   if (ratio === null) return null;
-  var cost = +c.cost, down = +c.down || 0, cumColl = down, cumProfit = ratio * down;
-  var inP = function(d){ return d && d >= from && d <= to; };
-  if (inP(c.sold)){ r.got += ratio * down; r.coll += down; }
+  var base = Math.max(0, (+c.cash || 0) - (+c.down || 0)), cumColl = 0, cumProfit = 0;
   payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function(p){
     var amt = (+p.amount || 0) - (+p.extra || 0), pr;
-    if (p.type === 'تسوية') pr = (cumColl + amt - cost) - cumProfit; else pr = ratio * amt;
+    if (p.type === 'تسوية') pr = (cumColl + amt - base) - cumProfit; else pr = ratio * amt;
     cumColl += amt; cumProfit += pr;
-    if (inP(p.date)){ r.got += pr; r.coll += amt; }
+    if (p.date >= from && p.date <= to){ r.got += pr; r.coll += amt; }
   });
   return r;
 }
@@ -1355,50 +1356,71 @@ function profitPeriod(){
   if (p === 'year') return [t.getFullYear() + '-01-01', t.getFullYear() + '-12-31'];
   return [S.prFrom || halfOf(t)[0], S.prTo || iso(t)];
 }
+var ZAKAT = 'زكاة';
+function zakatYears(){ return (S.set.zakat || []).slice().sort(function(a, b){ return a.date < b.date ? -1 : 1; }); }
+function zakatStatus(z, upTo){
+  // what has been paid out of a zakat year (expenses in the "زكاة" category from its date until the next year starts)
+  var ys = zakatYears(), i = ys.findIndex(function(x){ return x.id === z.id; }), end = ys[i + 1] ? ys[i + 1].date : '9999-12-31', paid = 0;
+  S.exps.forEach(function(x){ if (x.cat === ZAKAT && x.date >= z.date && x.date < end && (!upTo || x.date <= upTo)) paid += +x.amount || 0; });
+  return { paid: round2(paid), left: round2(Math.max(0, z.amount - paid)), over: round2(Math.max(0, paid - z.amount)) };
+}
 function profitHtml(rows){
   var per = profitPeriod(), from = per[0], to = per[1];
   var presets = [['half', 'النص ده'], ['prev', 'النص اللي فات'], ['year', 'السنة دي'], ['custom', 'فترة تانية']];
   var h = '<div class="filters">' + presets.map(function(x){ return '<button type="button" data-act="prPreset" data-f="' + x[0] + '" aria-pressed="' + ((S.prPreset || 'half') === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
   if ((S.prPreset || 'half') === 'custom') h += '<div class="card"><div class="two"><div class="field" style="margin:0"><label for="prf">من</label><input id="prf" data-s="prFrom" type="date" value="' + esc(from) + '"></div>' +
     '<div class="field" style="margin:0"><label for="prt">لحد</label><input id="prt" data-s="prTo" type="date" value="' + esc(to) + '"></div></div></div>';
-  var inst = 0, coll = 0, missing = [], unreal = { ok: 0, late: 0 }, missColl = 0;
+  var inst = 0, coll = 0, noCash = [], unreal = { ok: 0, late: 0 };
   rows.forEach(function(r){
     var cp = contractProfit(r.c, from, to);
-    if (!cp){
-      var mc = 0; if (r.c.sold >= from && r.c.sold <= to) mc += +r.c.down || 0;
-      payList(r.c).forEach(function(p){ if (p.date >= from && p.date <= to) mc += (+p.amount || 0) - (+p.extra || 0); });
-      if (WORK[r.k.status] || mc) missing.push(r); missColl += mc; return;
-    }
+    if (!cp){ if (WORK[r.k.status]) noCash.push(r); return; }
     inst += cp.got; coll += cp.coll;
     if (WORK[r.k.status]){
       var left = profitRatio(r.c) * Math.max(0, (+r.c.total || 0) - r.k.instPaid);
       if (r.k.status === 'متأخر شهر' || r.k.status === 'متعثر') unreal.late += left; else unreal.ok += left;
     }
   });
-  var sale = 0, saleCost = 0, saleMiss = 0, saleMissN = 0, exp = 0, expBy = {};
-  S.cash.forEach(function(x){
-    if (!(x.date >= from && x.date <= to)) return;
-    if (+x.cost > 0){ sale += (+x.amount || 0) - x.cost; saleCost += +x.cost; } else { saleMiss += +x.amount || 0; saleMissN++; }
+  // daily expenses (everything from the drawer except zakat)
+  var exp = 0, expBy = {};
+  S.exps.forEach(function(x){ if (x.cat !== ZAKAT && x.date >= from && x.date <= to){ exp += +x.amount || 0; expBy[x.cat] = (expBy[x.cat] || 0) + (+x.amount || 0); } });
+  // zakat: a year's amount is charged in full to the period it was set in (paid so far + what is left); overspending is charged when paid
+  var zak = 0, zRows = '';
+  zakatYears().forEach(function(z){
+    var st = zakatStatus(z, to);
+    if (z.date >= from && z.date <= to){ zak += z.amount; zRows += row(esc(z.label || 'زكاة ' + fmtISO(z.date)) + ' (اتصرف ' + fmt(st.paid) + ' + باقي ' + fmt(st.left) + ')', z.amount); }
+    else if (st.over && z.date < from){ var ys = zakatYears(), i = ys.indexOf(z), end = ys[i + 1] ? ys[i + 1].date : '9999-12-31', extra = 0, before = 0;
+      S.exps.forEach(function(x){ if (x.cat === ZAKAT && x.date >= z.date && x.date < end){ if (x.date < from) before += +x.amount || 0; else if (x.date <= to) extra += +x.amount || 0; } });
+      var charge = Math.max(0, before + extra - z.amount) - Math.max(0, before - z.amount);
+      if (charge > 0){ zak += charge; zRows += row(esc(z.label || 'زكاة ' + fmtISO(z.date)) + ' (صرف زيادة)', charge); } }
   });
-  S.exps.forEach(function(x){ if (x.date >= from && x.date <= to){ exp += +x.amount || 0; expBy[x.cat] = (expBy[x.cat] || 0) + (+x.amount || 0); } });
-  var net = inst + sale - exp;
-  h += '<p class="sub" style="margin:0 0 10px">من ' + fmtISO(from) + ' لحد ' + fmtISO(to) + '</p>';
-  h += '<div class="big"><div class="k green"><span>صافي الربح</span><b>' + fmt(Math.round(net)) + '</b><small>بعد المصروفات</small></div>' +
-    '<div class="k blue"><span>ربح الأقساط اللي اتحصّلت</span><b>' + fmt(Math.round(inst)) + '</b><small>من ' + fmt(Math.round(coll)) + ' اتحصّل</small></div></div>';
-  h += '<div class="card"><h2>التفاصيل</h2>' + row('ربح الأقساط والمقدمات', Math.round(inst)) + row('+ ربح البيع الكاش', Math.round(sale)) + row('− المصروفات', Math.round(exp)) +
-    '<div class="rep-row" style="font-size:1.1rem"><span><b>صافي الربح</b></span><b>' + fmt(Math.round(net)) + '</b></div>' +
-    (Object.keys(expBy).length ? '<details style="margin-top:8px"><summary>المصروفات حسب البند</summary>' + Object.keys(expBy).map(function(k2){ return row(esc(k2), expBy[k2]); }).join('') + '</details>' : '') + '</div>';
-  h += '<div class="card"><h2>ربح لسه برّه عند العملاء</h2><p class="sub" style="margin-top:0">الجزء من الربح اللي جوه الأقساط اللي لسه ما اتدفعتش.</p>' +
+  var net = inst - zak, netExp = net - exp;
+  h += '<p class="sub" style="margin:0 0 10px">من ' + fmtISO(from) + ' لحد ' + fmtISO(to) + ' · الربح من الأقساط بس (سعر الكاش = سعر الشرا، والمقدم ملوش ربح)</p>';
+  h += '<div class="big"><div class="k green"><span>صافي الربح</span><b>' + fmt(Math.round(net)) + '</b><small>من غير المصاريف اليومية</small></div>' +
+    '<div class="k blue"><span>بعد المصاريف اليومية</span><b>' + fmt(Math.round(netExp)) + '</b><small>مصاريف ' + fmt(Math.round(exp)) + '</small></div></div>';
+  h += '<div class="card"><h2>التفاصيل</h2>' + row('ربح الأقساط اللي اتحصّلت', Math.round(inst)) +
+    '<p class="sub" style="margin:0 0 4px">من ' + fmt(Math.round(coll)) + ' جنيه أقساط اتحصّلت في الفترة</p>' +
+    (zRows ? zRows.replace(/<span>/g, '<span>− ') : row('− الزكاة', 0)) +
+    '<div class="rep-row" style="font-size:1.05rem"><span><b>صافي الربح</b></span><b>' + fmt(Math.round(net)) + '</b></div>' +
+    row('− المصاريف اليومية', Math.round(exp)) +
+    '<div class="rep-row" style="font-size:1.05rem"><span><b>صافي بعد المصاريف</b></span><b>' + fmt(Math.round(netExp)) + '</b></div>' +
+    (Object.keys(expBy).length ? '<details style="margin-top:8px"><summary>المصاريف حسب البند</summary>' + Object.keys(expBy).map(function(k2){ return row(esc(k2), expBy[k2]); }).join('') + '</details>' : '') + '</div>';
+  // zakat years
+  h += '<div class="card"><h2>الزكاة</h2><p class="sub" style="margin-top:0">مبلغ زكاة السنة بيتكتب مرة، وكل اللي بيطلع منه يتسجل مصروف من الدرج بند «زكاة». في الجرد بيتخصم مبلغ السنة كله (اللي اتصرف + الباقي) من ربح الفترة اللي اتحدد فيها.</p>';
+  var ys = zakatYears();
+  if (ys.length) h += ys.slice().reverse().map(function(z){
+    var st = zakatStatus(z);
+    return '<div class="just" style="display:block;margin-bottom:8px"><div class="rep-row"><span><b>' + esc(z.label || 'زكاة') + '</b> · من ' + fmtISO(z.date) + '</span><b>' + fmt(z.amount) + '</b></div>' +
+      row('اتصرف', st.paid) + '<div class="rep-row"><span>الباقي</span><b style="color:' + (st.left ? 'var(--warn-ink)' : 'var(--good)') + '">' + fmt(st.left) + '</b></div>' +
+      (st.over ? row('صرف زيادة عن المبلغ', st.over) : '') + delBtn('delZakat', z.id) + '</div>';
+  }).join('');
+  h += '<div class="pay-form"><div class="field" style="margin:0"><label for="zk-label">الاسم</label><input id="zk-label" type="text" placeholder="مثلاً: زكاة 2026"></div>' +
+    '<div class="field" style="margin:0"><label for="zk-amt">المبلغ</label><input id="zk-amt" type="number" inputmode="decimal" min="0"></div>' +
+    '<div class="field" style="margin:0"><label for="zk-date">من تاريخ</label><input id="zk-date" type="date" value="' + iso(today0()) + '"></div></div>' +
+    '<button type="button" class="btn block" style="margin-bottom:0" data-act="addZakat">إضافة مبلغ زكاة سنة</button></div>';
+  h += '<div class="card"><h2>ربح لسه برّه عند العملاء</h2><p class="sub" style="margin-top:0">ربح التقسيط اللي جوه الأقساط اللي لسه ما اتدفعتش.</p>' +
     row('عند المنتظمين', Math.round(unreal.ok)) + row('عند المتأخرين والمتعثرين', Math.round(unreal.late)) + '</div>';
-  if (missing.length || saleMissN){
-    h += '<div class="card"><h2>ناقص سعر الشرا</h2><p class="sub" style="margin-top:0">دول مش داخلين في الحساب لحد ما تكتب سعر الشرا.' +
-      (missColl ? ' اتحصّل منهم ' + fmt(missColl) + ' في الفترة دي.' : '') + (saleMissN ? ' و' + saleMissN + ' بيعة كاش بـ ' + fmt(saleMiss) + ' من غير سعر شرا.' : '') + '</p>';
-    if (missing.length) h += '<ul class="pay-list">' + missing.slice(0, S.limit).map(function(r){
-      return '<li><div class="pi"><b>' + esc(r.c.name) + '</b><small>#' + r.c.n + (r.c.device ? ' · ' + esc(r.c.device) : '') + ' · كاش ' + fmt(r.c.cash) + ' · إجمالي ' + fmt((+r.c.down || 0) + (+r.c.total || 0)) + '</small></div>' +
-        '<input type="number" inputmode="decimal" min="0" placeholder="سعر الشرا" data-s="costOf" data-id="' + r.c.n + '" style="width:120px" aria-label="سعر شرا ' + esc(r.c.name) + '"></li>';
-    }).join('') + '</ul>' + (missing.length > S.limit ? '<button type="button" class="btn small" data-act="moreRep">عرض أكتر</button>' : '');
-    h += '</div>';
-  }
+  if (noCash.length) h += '<div class="card"><h2>عقود ناقصها السعر الكاش (' + noCash.length + ')</h2><p class="sub" style="margin-top:0">مش داخلين في الربح لحد ما يتكتبلهم السعر الكاش من «تعديل العقد».</p><ul class="pay-list">' +
+    noCash.slice(0, 40).map(function(r){ return '<li><div class="pi"><b>' + esc(r.c.name) + '</b><small>#' + r.c.n + '</small></div><button type="button" class="btn small ghost" data-act="open" data-id="' + r.c.n + '">فتح</button></li>'; }).join('') + '</ul></div>';
   return h;
 }
 function renderRep(){
@@ -1626,7 +1648,6 @@ function saveFromDraft(){
   }
   c.name = name; c.phone = d.phone.trim(); c.nid = d.nid.trim(); c.device = d.device.trim();
   c.cash = parseFloat(d.cash) || 0; c.down = parseFloat(d.down) || 0; c.total = total; c.months = months;
-  if (isOwner()){ var cst = parseFloat(d.cost); if (cst > 0) c.cost = round2(cst); else delete c.cost; }
   if (plan) c.plan = plan; else delete c.plan;
   if (!d.editId && S.user) c.createdBy = S.user.name;
   c.first = d.first; c.sold = d.sold; c.gname = d.gname.trim(); c.gphone = d.gphone.trim(); c.notes = d.notes.trim();
@@ -1660,7 +1681,7 @@ $('main').addEventListener('click', function(e){
     var ca = parseFloat($('cs-amt').value);
     if (!(ca > 0)){ toast('اكتب سعر البيع'); return; }
     var cx = { id: uid(), date: S.bday, type: $('cs-type').value, item: $('cs-item').value.trim(), amount: round2(ca),
-               cost: round2(parseFloat($('cs-cost').value) || 0), method: $('cs-method').value, note: $('cs-note').value.trim(), by: S.user.name, byId: S.user.id };
+               method: $('cs-method').value, note: $('cs-note').value.trim(), by: S.user.name, byId: S.user.id };
     S.cash.push(cx); FB.setDoc('cashSales/' + cx.id, cx).catch(fail('مقدرتش أحفظ البيعة! اتأكد من النت.')); renderAll(); toast('اتسجلت البيعة'); return;
   }
   if (act === 'addExp'){
@@ -1693,6 +1714,19 @@ $('main').addEventListener('click', function(e){
   if (act === 'xlCancel'){ S.xlPlan = null; renderAll(); return; }
   if (act === 'copyBox'){ copyText(boxText()); return; }
   if (act === 'repTab'){ S.repTab = btn.dataset.f; S.limit = 60; renderAll(); window.scrollTo(0, 0); return; }
+  if (act === 'addZakat'){
+    if (!isOwner()) return;
+    var za = parseFloat($('zk-amt').value), zd = $('zk-date').value;
+    if (!(za > 0) || !zd){ toast('اكتب المبلغ والتاريخ'); return; }
+    S.set.zakat = (S.set.zakat || []).concat([{ id: uid(), label: $('zk-label').value.trim(), amount: round2(za), date: zd }]);
+    saveSettings(); renderAll(); toast('اتسجل مبلغ الزكاة'); return;
+  }
+  if (act === 'delZakat'){
+    if (!isOwner()) return;
+    var zk = 'delZakat:' + btn.dataset.p;
+    if (S.confirm !== zk){ S.confirm = zk; renderAll(); return; }
+    S.set.zakat = (S.set.zakat || []).filter(function(z){ return z.id !== btn.dataset.p; }); S.confirm = null; saveSettings(); renderAll(); return;
+  }
   if (act === 'prPreset'){ S.prPreset = btn.dataset.f; S.limit = 60; renderAll(); return; }
   if (act === 'gradeF'){ S.gradeF = btn.dataset.f; S.limit = 60; renderAll(); return; }
   if (act === 'moreRep'){ S.limit += 60; renderAll(); return; }
@@ -1796,11 +1830,6 @@ $('main').addEventListener('change', function(e){
   else if (s === 'minLate'){ if (!isOwner()) return; S.set.minLate = Math.max(0, parseFloat(t.value) || 0); saveSettings(); renderAll(); }
   else if (s === 'day'){ if (t.value){ S.day = t.value; renderAll(); } }
   else if (s === 'prFrom' || s === 'prTo'){ if (t.value){ S[s] = t.value; renderAll(); } }
-  else if (s === 'costOf'){
-    if (!isOwner()) return;
-    var cc = findC(t.dataset.id), v = parseFloat(t.value);
-    if (cc && v > 0){ cc.cost = round2(v); saveContract(cc); toast('اتحفظ سعر الشرا لـ ' + cc.name); safeRender(); }
-  }
   else if (s === 'bday'){ if (t.value){ S.bday = t.value; S.confirm = null; renderAll(); } }
   else if (s === 'openBal'){ if (!isOwner()) return; S.set.openBal = Math.max(0, parseFloat(t.value) || 0); saveSettings(); renderAll(); }
 });
