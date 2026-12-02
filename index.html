@@ -1292,6 +1292,7 @@ function newDraft(c){
   var n = edate(today0(), 1); n.setDate(1);
   return { editId: null, name: '', phone: '', nid: '', device: '', cash: '', down: '', total: '', months: '10', plan: '', first: iso(n), sold: iso(today0()), gname: '', gphone: '', email: '', notes: '' };
 }
+function planStr(pl){ return pl.map(function(x){ return x.m + '×' + fmt(x.a); }).join(' + '); }
 function parsePlan(t){
   var out = [], re = /(\d+)\s*[Mm]?\s*[*x×X]\s*(\d+(?:\.\d+)?)/g, m;
   while ((m = re.exec(String(t || '').replace(/[٠-٩]/g, function(x){ return '٠١٢٣٤٥٦٧٨٩'.indexOf(x); })))) out.push({ m: parseInt(m[1], 10), a: parseFloat(m[2]) });
@@ -2245,7 +2246,10 @@ function saveFromDraft(){
   if (d.plan && d.plan.trim()){
     plan = parsePlan(d.plan);
     if (!plan.length || plan.some(function(x){ return !(x.m >= 1) || !(x.a > 0); })) return fail('الخطة مش مفهومة. اكتبها زي: 1×2500 + 8×1250');
-    months = 0; total = 0; plan.forEach(function(x){ months += x.m; total += x.m * x.a; });
+    var pSum = 0, pM = 0; plan.forEach(function(x){ pM += x.m; pSum += x.m * x.a; });
+    if (total > 0 && Math.abs(pSum - total) > 0.5)
+      return fail('مجموع خطة الأقساط (' + planStr(plan) + ' = ' + fmt(pSum) + ') مش مساوي إجمالي القسط (' + fmt(total) + '). صلّح الخطة أو امسحها.');
+    months = pM; total = pSum;
     var distinct = plan.length > 1 && plan.some(function(x){ return x.a !== plan[0].a; });
     if (!distinct) plan = null;
   }
