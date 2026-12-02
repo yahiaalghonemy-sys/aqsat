@@ -378,6 +378,85 @@ function mergeSuggestions(){
   return out.sort(function(a, b){ return (b.exact - a.exact) || a.c.n - b.c.n; });
 }
 function carriedLinked(c){ var t = 0; (c.mergeSrc || []).forEach(function(n){ var sc = findC(n); if (sc) t += carriedFrom(sc, c.n); }); return t; }
+/* ---------- merge several accounts into one (the owner's «حساب مجمع») ---------- */
+function joinCands(c){
+  return S.contracts.filter(function(x){
+    if (x.n === c.n || x.cat === ARCH) return false;
+    if (!((c.phone && x.phone === c.phone) || personKey(x.name) === personKey(c.name))) return false;
+    return calc(x).rem > 0;
+  });
+}
+function joinCard(c){
+  var J = S.join && S.join.n === c.n ? S.join : null;
+  var h = '<div class="card"><details' + (J ? ' open' : '') + '><summary>دمج مع حسابات تانية في حساب مجمع</summary>';
+  if (!J) return h + '<p class="sub" style="margin-top:6px">بيعمل حساب جديد إجماليه = مجموع الباقي من الحسابات اللي هتختارها، والحسابات القديمة تتقفل بـ«ترحيل» (مش فلوس) وتروح الأرشيف.</p>' +
+    '<button type="button" class="btn small" data-act="joinStart">ابدأ الدمج</button></details></div>';
+  var cands = joinCands(c), sel = J.sel, total = 0;
+  var all = [c].concat(cands).concat((J.extra || []).map(findC).filter(function(x){ return x && x.n !== c.n && cands.indexOf(x) < 0; }));
+  h += '<h3 style="font-size:.9rem;margin:8px 0">الحسابات اللي هتتدمج</h3><div class="flags" style="flex-direction:column;align-items:stretch">' + all.map(function(x){
+    var k = calc(x), on = !!sel[x.n];
+    if (on) total += k.rem;
+    return '<label style="border-radius:12px;justify-content:space-between"><span><input type="checkbox" data-jn="' + x.n + '"' + (on ? ' checked' : '') + (x.n === c.n ? ' disabled' : '') + '> #' + x.n + ' · ' + esc(x.name) + '</span><b>باقي ' + fmt(k.rem) + '</b></label>';
+  }).join('') + '</div>';
+  h += '<div class="two" style="align-items:end;margin-top:8px"><div class="field" style="margin:0"><label for="jn-add">ضيف رقم عقد تاني</label><input id="jn-add" type="number" inputmode="numeric"></div><button type="button" class="btn small block" style="margin:0" data-act="joinAdd">ضيف</button></div>';
+  total = round2(total);
+  h += '<div class="just" style="display:block;margin:10px 0">' + row('إجمالي الحساب الجديد', total) + '</div>';
+  h += '<div class="two">' +
+    '<div class="field wide" style="margin:0"><label for="jn-name">اسم الحساب الجديد</label><input id="jn-name" type="text" value="' + esc(J.name) + '"></div>' +
+    '<div class="field" style="margin:0"><label for="jn-months">عدد الشهور</label><input id="jn-months" type="number" inputmode="numeric" min="1" value="' + esc(J.months || '') + '"></div>' +
+    '<div class="field" style="margin:0"><label for="jn-first">أول قسط</label><input id="jn-first" type="date" value="' + esc(J.first) + '"></div>' +
+    '<div class="field wide" style="margin:0"><label for="jn-plan">أو خطة أقساط (اختياري)</label><input id="jn-plan" type="text" placeholder="مثلاً: 9×2400 + 1×2375" value="' + esc(J.plan || '') + '"></div></div>' +
+    '<p class="sub" id="jn-hint" style="margin:6px 0 8px">لو كتبت الشهور بس، القسط بيتقسم بالتساوي ويتقرّب، والفرق بيتحط في آخر قسط.</p>' +
+    '<div class="two"><button type="button" class="btn small block ghost" style="margin:0" data-act="joinCancel">إلغاء</button>' +
+    '<button type="button" class="btn small block' + (S.confirm === 'join' ? ' danger' : ' primary') + '" style="margin:0" data-act="joinDo">' + (S.confirm === 'join' ? 'تأكيد الدمج (مفيش رجوع سهل)' : 'ادمج') + '</button></div>';
+  return h + '</details></div>';
+}
+function splitPlan(total, months){
+  var a = Math.round(total / months / 5) * 5; if (!(a > 0)) a = Math.round(total / months);
+  var last = round2(total - a * (months - 1));
+  if (months === 1 || Math.abs(last - a) < 0.5) return { plan: null, months: months, total: total };
+  if (last <= 0) { a = Math.floor(total / months); last = round2(total - a * (months - 1)); }
+  return { plan: [{ m: months - 1, a: a }, { m: 1, a: last }], months: months, total: total };
+}
+function doJoin(c){
+  var J = S.join, ns = Object.keys(J.sel).filter(function(n){ return J.sel[n]; }).map(Number);
+  if (ns.length < 2){ toast('اختار حسابين على الأقل'); return; }
+  var srcs = ns.map(findC).filter(Boolean), total = 0;
+  srcs.forEach(function(x){ total += calc(x).rem; }); total = round2(total);
+  var name = $('jn-name').value.trim(), months = parseInt($('jn-months').value, 10), first = $('jn-first').value, ptxt = $('jn-plan').value.trim(), plan = null;
+  if (!name){ toast('اكتب اسم الحساب'); return; }
+  if (!first){ toast('اختار تاريخ أول قسط'); return; }
+  if (ptxt){
+    plan = parsePlan(ptxt);
+    if (!plan.length || plan.some(function(x){ return !(x.m >= 1) || !(x.a > 0); })){ toast('الخطة مش مفهومة'); return; }
+    var pt = 0, pm = 0; plan.forEach(function(x){ pt += x.m * x.a; pm += x.m; });
+    if (Math.abs(pt - total) > 0.5){ toast('مجموع الخطة ' + fmt(pt) + ' لازم يساوي ' + fmt(total)); return; }
+    months = pm; if (!plan.some(function(x){ return x.a !== plan[0].a; })) plan = null;
+  } else {
+    if (!(months >= 1)){ toast('اكتب عدد الشهور'); return; }
+    plan = splitPlan(total, months).plan;
+  }
+  if (S.confirm !== 'join'){ S.confirm = 'join'; J.name = name; J.months = months; J.first = first; J.plan = ptxt; renderAll(); return; }
+  S.confirm = null;
+  var no = 1001; S.contracts.forEach(function(x){ if (x.n >= no) no = x.n + 1; });
+  var today = iso(today0()), devs = [];
+  srcs.forEach(function(x){ if (x.device && devs.indexOf(x.device) < 0) devs.push(x.device); });
+  var nc = { n: no, perms: [], ext: [], rev: 0, token: newToken(), name: name, phone: c.phone || '', nid: c.nid || '', device: devs.join(' + '),
+    cash: total, down: 0, total: total, months: months, first: first, sold: today, gname: c.gname || '', gphone: c.gphone || '', email: c.email || '',
+    notes: 'حساب مجمع من ' + srcs.map(function(x){ return '#' + x.n; }).join(' + '), merged: true, mergeSrc: ns, cat: c.cat === ARCH ? '' : (c.cat || '') };
+  if (plan) nc.plan = plan;
+  if (S.user) nc.createdBy = S.user.name;
+  S.contracts.push(nc); sortContracts(); saveContract(nc);
+  srcs.forEach(function(x){
+    var k = calc(x), exR = round2(Math.max(0, k.extras - k.extrasPaid));
+    var p = { id: uid(), n: x.n, date: today, amount: round2(k.rem), extra: exR, method: '', type: '', carry: true, carryTo: no,
+              by: S.user.name, byId: S.user.id, note: 'ترحيل لحساب مجمع #' + no };
+    S.pays.push(p); savePay(p);
+    x.cat = ARCH; saveContract(x);
+  });
+  rebuildPayMap(); S.join = null;
+  nav('c-' + no); toast('اتعمل الحساب المجمع رقم ' + no + ' بإجمالي ' + fmt(total));
+}
 function mergeCard(c){
   var on = isMerged(c), info = profitInfo(c);
   var h = '<div class="card"><details' + (on && !(c.mergeSrc || []).length && c.manualProfit === undefined ? '' : '') + '><summary>حساب مجمع وربحه' + (on ? ' ✓' : '') + '</summary>';
@@ -1162,7 +1241,7 @@ function renderList(){
     if (WORK[k.status]){ work++; remain += k.rem; }
     if (k.status === 'متأخر شهر' || k.status === 'متعثر'){ lateN++; lateSum += k.late; }
   });
-  S.pays.forEach(function(p){ if (p.date === t && !p.carry && (isOwner() || p.byId === (S.user && S.user.id))) todaySum += +p.amount || 0; });
+  S.pays.forEach(function(p){ if (p.date === t && realPay(p) && (isOwner() || p.byId === (S.user && S.user.id))) todaySum += +p.amount || 0; });
   var h = tabs('list');
   if (S.mode === 'pending') h += '<p class="loading">جاري تحميل العملاء...</p>';
   h += '<div class="tiles"><div class="tile"><span>عقود شغالة</span><b>' + work + '</b></div>' +
@@ -1342,6 +1421,7 @@ function renderDetail(c){
     '<label class="chk" style="display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:.9rem"><input id="ex-old" type="checkbox" style="width:auto">ده باقي حساب قديم اتنقل هنا (فيه ربح تقسيط)</label>' +
     '<button type="button" class="btn small" data-act="addExt">أضف على الحساب</button></details></div>';
   if (isOwner()) h += mergeCard(c);
+  if (isOwner() && calc(c).rem > 0 && c.cat !== ARCH) h += joinCard(c);
 
   h += '<div class="card"><details><summary>أذونات الأقساط' + ((c.perms || []).length ? ' (' + c.perms.length + ')' : '') + '</summary>';
   h += '<p class="sub" style="margin-top:6px">لو العميل استأذن في قسط، بيتأجل شهر ومش بيتحسب عليه تأخير.</p>';
@@ -1375,7 +1455,7 @@ function renderDetail(c){
   return h;
 }
 function renderDay(){
-  var d = S.day, list = S.pays.filter(function(p){ return p.date === d && (isOwner() || p.byId === (S.user && S.user.id)); });
+  var d = S.day, list = S.pays.filter(function(p){ return p.date === d && realPay(p) && (isOwner() || p.byId === (S.user && S.user.id)); });
   var total = 0, by = {}, mt = {};
   list.forEach(function(p){
     var a = +p.amount || 0; total += a;
@@ -1397,7 +1477,7 @@ function renderDay(){
   return h;
 }
 function dayText(){
-  var d = S.day, list = S.pays.filter(function(p){ return p.date === d && (isOwner() || p.byId === (S.user && S.user.id)); }), total = 0, by = {};
+  var d = S.day, list = S.pays.filter(function(p){ return p.date === d && realPay(p) && (isOwner() || p.byId === (S.user && S.user.id)); }), total = 0, by = {};
   list.forEach(function(p){ total += +p.amount || 0; var w = p.by || 'غير محدد'; by[w] = (by[w] || 0) + (+p.amount || 0); });
   return 'تحصيل ' + fmtISO(d) + ' - ' + S.set.shop + '\nالإجمالي: ' + fmt(total) + ' جنيه (' + list.length + ' دفعة)\n' +
     Object.keys(by).map(function(w){ return w + ': ' + fmt(by[w]); }).join('\n');
@@ -1603,8 +1683,9 @@ function profitInfo(c, depth){
     (c.mergeSrc || []).forEach(function(n){
       var sc = findC(n); if (!sc) return;
       var amt = carriedFrom(sc, c.n); if (!amt) return;
+      var exA = 0; payList(sc).forEach(function(p){ if (p.carry && p.carryTo === c.n) exA += +p.extra || 0; });
       var si = profitInfo(sc, depth + 1), r = si ? si.ratio : estRatio();
-      prem += amt * r; carried += amt;
+      prem += (amt - exA) * r + exA * oldExtShare(sc) * estRatio(); carried += amt;
     });
     var rest = Math.max(0, tot - carried), estPart = rest * estRatio();
     prem += estPart;
@@ -2393,6 +2474,19 @@ $('main').addEventListener('click', function(e){
     if (ed > iso(today0())){ toast('التاريخ لسه مجاش'); return; }
     c.ext = c.ext || []; c.ext.push({ id: uid(), date: ed, item: ei, amount: round2(ea), note: '', old: !!($('ex-old') && $('ex-old').checked) });
     saveContract(c); renderAll(); toast('اتضافت على الحساب');
+  } else if (act === 'joinStart'){
+    var nx = new Date(today0().getFullYear(), today0().getMonth() + 1, 1), sel = {}; sel[c.n] = true;
+    joinCands(c).forEach(function(x){ sel[x.n] = true; });
+    S.join = { n: c.n, sel: sel, extra: [], name: String(c.name || '').replace(/\(.*?\)/g, '').trim() + ' (مجمع)', months: '', first: iso(nx), plan: '' };
+    S.confirm = null; renderAll();
+  } else if (act === 'joinCancel'){ S.join = null; S.confirm = null; renderAll();
+  } else if (act === 'joinAdd'){
+    var an = parseInt($('jn-add').value, 10), ac = findC(an);
+    if (!ac || ac.n === c.n){ toast('رقم العقد مش موجود'); return; }
+    if (calc(ac).rem <= 0){ toast('العقد ده مفيش عليه باقي'); return; }
+    S.join.name = $('jn-name').value; S.join.months = $('jn-months').value; S.join.first = $('jn-first').value; S.join.plan = $('jn-plan').value;
+    if (S.join.extra.indexOf(an) < 0) S.join.extra.push(an); S.join.sel[an] = true; S.confirm = null; renderAll();
+  } else if (act === 'joinDo'){ doJoin(c);
   } else if (act === 'extOld'){
     if (!isOwner()) return;
     (c.ext || []).forEach(function(x){ if (x.id === btn.dataset.p) x.old = !isOldExt(x); }); saveContract(c); renderAll();
@@ -2460,6 +2554,13 @@ $('main').addEventListener('click', function(e){
 });
 $('main').addEventListener('input', function(e){
   var t = e.target;
+  if (t.id === 'jn-months' && S.join){
+    var jc = findC(S.join.n), jt = 0;
+    Object.keys(S.join.sel).forEach(function(n){ if (S.join.sel[n]){ var x = findC(+n); if (x) jt += calc(x).rem; } });
+    var jm = parseInt(t.value, 10), jh = $('jn-hint');
+    if (jh && jm >= 1){ var sp2 = splitPlan(round2(jt), jm); jh.textContent = 'القسط: ' + (sp2.plan ? sp2.plan.map(function(x){ return x.m + '×' + fmt(x.a); }).join(' + ') : jm + '×' + fmt(round2(jt / jm))); }
+    return;
+  }
   if (t.id === 'pm-inst' && S.view === 'detail'){
     var pc = findC(S.curId), ph = $('pm-hint');
     if (pc && ph) ph.innerHTML = permHint(pc, calc(pc), parseInt(t.value, 10));
@@ -2491,6 +2592,10 @@ $('main').addEventListener('keydown', function(e){
 $('main').addEventListener('change', function(e){
   var t = e.target, s = t.dataset.s;
   if (t.dataset.split){ var w = $(t.dataset.split); if (w) w.hidden = t.value !== SPLIT; return; }
+  if (t.dataset.jn && S.join){
+    S.join.sel[t.dataset.jn] = t.checked; S.join.name = $('jn-name').value; S.join.months = $('jn-months').value; S.join.first = $('jn-first').value; S.join.plan = $('jn-plan').value;
+    S.confirm = null; renderAll(); return;
+  }
   if (t.id === 'mv-kind'){
     var pw = $('mv-pw-wrap'); if (pw) pw.hidden = !PARTNER_KINDS[t.value];
     var lb = pw && pw.querySelector('label'); if (lb) lb.textContent = t.value === 'sw' ? 'مين (لو شريك، اختياري)' : 'الشريك';
