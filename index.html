@@ -1504,9 +1504,10 @@ function boxDay(d){
   S.contracts.forEach(function(c){ if (c.sold === d && !c.imp) r.down += +c.down || 0; });
   S.cash.forEach(function(x){ if (x.date !== d) return; r.sale += cashOf(x); r.saleOther += xferOf(x); });
   S.exps.forEach(function(x){ if (x.date === d) r.exp += +x.amount || 0; });
+  r.toSafe = 0; S.moves.forEach(function(m){ if (m.kind === 'd2s' && m.date === d) r.toSafe += +m.amount || 0; });
   var op = openingFor(d);
   r.open = op.amount; r.openFrom = op.from;
-  r.expected = round2(r.open + r.inst + r.down + r.sale - r.exp);
+  r.expected = round2(r.open + r.inst + r.down + r.sale - r.exp - r.toSafe);
   return r;
 }
 function opts(list, cur){ return list.map(function(x){ return '<option' + (x === cur ? ' selected' : '') + '>' + esc(x) + '</option>'; }).join(''); }
@@ -1543,10 +1544,17 @@ function renderBox(){
   h += '</div>';
   // close (owner sees the full drawer; staff only their own entries)
   if (!isOwner()) return h + '<p class="note">تقفيل الدرج بيعمله صاحب المحل.</p>';
+  var d2s = S.moves.filter(function(m){ return m.kind === 'd2s' && m.date === d; });
+  h += '<div class="card"><h2>من الدرج للخزنة</h2><p class="sub" style="margin-top:0">لو الدرج اتملى وشلت منه فلوس حطيتها في الخزنة قبل التقفيل. بتتخصم من المفروض في الدرج وبتدخل الخزنة على طول.</p>' +
+    '<div class="two" style="align-items:end"><div class="field" style="margin:0"><label for="d2s-amt">المبلغ</label><input id="d2s-amt" type="number" inputmode="decimal" min="0"></div>' +
+    '<button type="button" class="btn primary block" style="margin:0" data-act="addD2s">نقل للخزنة</button></div>' +
+    (d2s.length ? '<ul class="pay-list" style="margin-top:10px">' + d2s.map(function(m){
+      return '<li><div class="pi"><b>' + fmt(m.amount) + ' جنيه</b><small>' + esc(m.by || '') + (m.at ? ' · ' + esc(m.at) : '') + '</small></div>' + delBtn('delMove', m.id) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
   var r = boxDay(d), cl = S.drawers[d];
   h += '<div class="card"><h2>تقفيل الدرج</h2>' +
     row('رصيد الافتتاح' + (r.openFrom ? ' (فكة ' + fmtISO(r.openFrom) + ')' : ''), r.open) +
     row('+ أقساط كاش', r.inst) + row('+ مقدمات عقود جديدة', r.down) + row('+ بيع كاش', r.sale) + row('− مصروفات', r.exp) +
+    (r.toSafe ? row('− اتنقل للخزنة خلال اليوم', r.toSafe) : '') +
     '<div class="rep-row" style="font-size:1.1rem"><span><b>المفروض في الدرج</b></span><b>' + fmt(r.expected) + '</b></div>';
   if (r.instOther || r.saleOther) h += '<p class="sub" style="margin:8px 0 0">تحويلات (فودافون كاش / إنستاباي) مش في الدرج: ' + fmt(r.instOther + r.saleOther) + ' جنيه</p>';
   if (!r.openFrom && !Object.keys(S.drawers).length) h += '<div class="field" style="margin-top:10px"><label for="openbal">رصيد أول يوم (الفكة اللي في الدرج قبل ما تبدأ)</label><input id="openbal" data-s="openBal" type="number" inputmode="decimal" value="' + esc(S.set.openBal || 0) + '"></div>';
@@ -1574,7 +1582,7 @@ function delBtn(act, id){
 function boxText(){
   var d = S.bday, r = boxDay(d), cl = S.drawers[d] || {};
   return 'تقفيل درج ' + fmtISO(d) + ' - ' + S.set.shop +
-    '\nرصيد الافتتاح: ' + fmt(r.open) + '\nأقساط كاش: ' + fmt(r.inst) + '\nمقدمات: ' + fmt(r.down) + '\nبيع كاش: ' + fmt(r.sale) + '\nمصروفات: ' + fmt(r.exp) +
+    '\nرصيد الافتتاح: ' + fmt(r.open) + '\nأقساط كاش: ' + fmt(r.inst) + '\nمقدمات: ' + fmt(r.down) + '\nبيع كاش: ' + fmt(r.sale) + '\nمصروفات: ' + fmt(r.exp) + (r.toSafe ? '\nاتنقل للخزنة: ' + fmt(r.toSafe) : '') +
     '\nالمفروض: ' + fmt(r.expected) + (cl.counted !== undefined ? '\nالموجود: ' + fmt(cl.counted) + '\nالفرق: ' + fmt(round2(cl.counted - r.expected)) +
     '\nالفكة لبكرة: ' + fmt(cl.left) + '\nاتسلّم: ' + fmt(round2(cl.counted - cl.left)) : '') +
     ((r.instOther + r.saleOther) ? '\nتحويلات: ' + fmt(r.instOther + r.saleOther) : '');
@@ -1922,7 +1930,8 @@ function earlyHtml(c, k){
 var ACCT = { safe: 'الخزنة (كاش)', voda: 'فودافون كاش', insta: 'إنستاباي' };
 var ACCTS = ['safe', 'voda', 'insta'];
 function normAcct(a){ return a === 'xfer' ? 'voda' : a; }  // before the two wallets were split, transfers were one account: count it as Vodafone Cash
-function accName(a){ return ACCT[normAcct(a)] || ''; }
+var ACCT_EXTRA;
+function accName(a){ return ACCT[normAcct(a)] || (ACCT_EXTRA && ACCT_EXTRA[a]) || ''; }
 function walletOf(x){ if (x.method === 'فودافون كاش') return 'voda'; if (x.method === 'إنستاباي') return 'insta'; return x.xferTo || 'voda'; }
 function acctSel(id, label){ return '<div class="field" style="margin:0"><label for="' + id + '">' + label + '</label><select id="' + id + '">' + ACCTS.map(function(a){ return '<option value="' + a + '">' + ACCT[a] + '</option>'; }).join('') + '</select></div>'; }
 var MOVE_KINDS = [
@@ -1930,7 +1939,8 @@ var MOVE_KINDS = [
   ['sw', 'نقل بين الحسابات (تسييل / تحويل داخلي)', 'move'], ['cap', 'رأس مال داخل', 'in'], ['exp', 'مصروف من الخزنة', 'out'], ['zak', 'زكاة', 'out'],
   ['oin', 'فلوس داخلة (أخرى)', 'in'], ['oout', 'فلوس خارجة (أخرى)', 'out']
 ];
-var OLD_KINDS = [['own', 'سحب لصاحب المحل', 'out']];
+var OLD_KINDS = [['own', 'سحب لصاحب المحل', 'out'], ['d2s', 'من الدرج للخزنة', 'move']];
+ACCT_EXTRA = { drawer: 'الدرج' };
 var PARTNER_KINDS = { pw: 1, pd: 1, sw: 1 };
 function partners(){ return (S.set.partners || []).slice(); }
 function partnerById(id){ var l = S.set.partners || []; for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; }
@@ -2395,6 +2405,13 @@ $('main').addEventListener('click', function(e){
     if (act === 'delMove'){ S.moves = S.moves.filter(function(x){ return x.id !== btn.dataset.p; }); FB.delDoc('safeMoves/' + btn.dataset.p).catch(fail('مقدرتش أمسح.')); }
     else { S.invs = S.invs.filter(function(x){ return x.id !== btn.dataset.p; }); FB.delDoc('invoices/' + btn.dataset.p).catch(fail('مقدرتش أمسح.')); }
     S.confirm = null; renderAll(); toast('اتمسح'); return;
+  }
+  if (act === 'addD2s'){
+    if (!isOwner()) return;
+    var da = numIn('d2s-amt'); if (!da){ toast('اكتب المبلغ'); return; }
+    var nw = new Date(), dm = { id: uid(), date: S.bday, kind: 'd2s', from: 'drawer', to: 'safe', amount: da, at: ('0' + nw.getHours()).slice(-2) + ':' + ('0' + nw.getMinutes()).slice(-2),
+      note: '', by: S.user.name, byId: S.user.id };
+    S.moves.push(dm); FB.setDoc('safeMoves/' + dm.id, dm).catch(fail('مقدرتش أحفظ! اتأكد من النت.')); renderAll(); toast('اتنقل ' + fmt(da) + ' للخزنة'); return;
   }
   if (act === 'xwal'){ S.xwal = btn.dataset.f; renderAll(); return; }
   if (act === 'saveOpen'){
