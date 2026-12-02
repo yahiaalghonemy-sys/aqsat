@@ -320,6 +320,8 @@ function calc(c){
   else if (rem <= 0) status = 'خلصان';
   else if (late <= minLate) status = AO ? 'مستأذن' : 'منتظم';
   else status = lm <= 1 ? 'متأخر شهر' : 'متعثر';
+  // the owner's «Archive» sheet: closed or folded into a merged account, not counted anywhere even if a balance is left
+  if (c.cat === ARCH && status !== 'خلصان' && status !== 'اتقفل بتسوية') status = 'أرشيف';
   var last = null; pays.forEach(function(p){ if (!last || p.date > last) last = p.date; });
   var pct = total > 0 ? Math.max(0, Math.min(100, Math.round(AC / total * 100))) : 100;
   return { L: cur, A: A, cum: cum, bg: bg, paid: Y, instPaid: AC, rem: rem, late: late, next: next, days: days, lm: lm, status: status,
@@ -930,6 +932,7 @@ function chipFor(st){
   if (st === 'منتظم') return '<span class="chip ok">' + st + '</span>';
   if (st === 'مستأذن') return '<span class="chip now">' + st + '</span>';
   if (st === 'خلصان' || st === 'اتقفل بتسوية') return '<span class="chip ok">' + st + '</span>';
+  if (st === 'أرشيف') return '<span class="chip">أرشيف</span>';
   return '<span class="chip new">' + esc(st) + '</span>';
 }
 function cardClass(st){
@@ -939,7 +942,8 @@ function cardClass(st){
 }
 function cCard(c, k){
   var foot;
-  if (k.status === 'خلصان' || k.status === 'اتقفل بتسوية') foot = '<span>خلّص كل الأقساط</span>';
+  if (k.status === 'خلصان' || k.status === 'اتقفل بتسوية') foot = '<span>خلّص كل الأقساط · في الأرشيف</span>';
+  else if (k.status === 'أرشيف') foot = '<span>في الأرشيف (مش بيتحسب)</span><span>' + (k.rem > 0 ? 'باقي ' + fmt(k.rem) : '') + '</span>';
   else if (k.late > S.set.minLate) foot = '<span>متأخر ' + fmt(k.late) + ' جنيه</span><span>' + (k.lm ? monthsTxt(k.lm) : '') + '</span>';
   else foot = '<span>المتبقي ' + fmt(k.rem) + ' جنيه</span><span>' + (k.next ? 'القسط الجاي ' + fmtDate(k.next) : '') + '</span>';
   return '<button type="button" class="card c-card ' + cardClass(k.status) + '" data-act="open" data-id="' + c.n + '">' +
@@ -948,6 +952,16 @@ function cCard(c, k){
     '<div class="bar"><i style="width:' + k.pct + '%"></i></div>' +
     '<div class="c-foot">' + foot + '</div></button>';
 }
+var ARCH = 'Archive';
+var DONE = { 'خلصان': 1, 'اتقفل بتسوية': 1, 'أرشيف': 1 };
+/* money that really came in: not a «ترحيل», and not a payment carried over from the Excel archive (the owner's archive closings
+   include balances moved into merged accounts, so the archive's Excel payments are not trusted as cash). Payments recorded in the app are real. */
+var archSet = null, archSetAt = -1;
+function archNums(){
+  if (archSetAt !== S.contracts.length || !archSet){ archSet = {}; S.contracts.forEach(function(c){ if (c.cat === ARCH) archSet[c.n] = 1; }); archSetAt = S.contracts.length; }
+  return archSet;
+}
+function realPay(p){ return !p.carry && !(!p.byId && archNums()[p.n]); }
 var WORK = { 'منتظم': 1, 'متأخر شهر': 1, 'متعثر': 1, 'مستأذن': 1 };
 var ORDER = { 'متعثر': 0, 'متأخر شهر': 1, 'مستأذن': 2, 'منتظم': 3 };
 /* ---------- advanced customer filter ---------- */
@@ -991,11 +1005,12 @@ function rowsFor(){
   var q = arNorm(S.q.trim()), ord = function(st){ return ORDER[st] == null ? 9 : ORDER[st]; };
   var rows = S.contracts.map(function(c){ return { c: c, k: calc(c) }; }).filter(function(r){
     var c = r.c, k = r.k;
-    if (S.cat !== 'all' && c.cat !== S.cat) return false;
+    if (S.cat === ARCH){ if (!(c.cat === ARCH || DONE[k.status])) return false; }
+    else if (S.cat !== 'all' && c.cat !== S.cat) return false;
     if (q){
       if (arNorm(c.n + ' ' + c.name + ' ' + (c.phone || '') + ' ' + (c.device || '') + ' ' + (c.gname || '') + ' ' + (c.gphone || '') + ' ' + (c.notes || '')).indexOf(q) < 0) return false;
     } else if (S.filter === 'work'){ if (!WORK[k.status]) return false; }
-    else if (S.filter === 'done'){ if (!(k.status === 'خلصان' || k.status === 'اتقفل بتسوية')) return false; }
+    else if (S.filter === 'done'){ if (!DONE[k.status]) return false; }
     else if (S.filter !== 'all' && k.status !== S.filter) return false;
     return advPass(c, k);
   });
@@ -1136,7 +1151,7 @@ function renderList(){
     '<div class="tile"><span>' + (isOwner() ? 'اتحصّل النهاردة' : 'حصّلت النهاردة') + '</span><b>' + fmt(todaySum) + '</b></div></div>';
   h += '<button type="button" class="btn primary block" data-act="new"' + (S.mode === 'pending' ? ' disabled' : '') + '>+ عقد جديد</button>';
   h += '<input id="search" data-s="q" type="search" value="' + esc(S.q) + '" placeholder="دوّر بالاسم أو رقم العقد أو الموبايل أو الجهاز أو الضامن" aria-label="بحث" enterkeyhint="search">';
-  var fl = [['work', 'الشغالين'], ['متأخر شهر', 'متأخر شهر'], ['متعثر', 'متعثر'], ['منتظم', 'منتظم'], ['مستأذن', 'مستأذن'], ['done', 'خلصوا'], ['all', 'الكل']];
+  var fl = [['work', 'الشغالين'], ['متأخر شهر', 'متأخر شهر'], ['متعثر', 'متعثر'], ['منتظم', 'منتظم'], ['مستأذن', 'مستأذن'], ['done', 'الأرشيف'], ['all', 'الكل']];
   h += '<div class="filters">' + fl.map(function(f){
     return '<button type="button" data-act="filter" data-f="' + f[0] + '" aria-pressed="' + (S.filter === f[0]) + '">' + f[1] + '</button>';
   }).join('') + '</div>';
@@ -1505,13 +1520,13 @@ function monthsBack(n){
 }
 function monthlyData(rows, n){
   var collected = {};
-  S.pays.forEach(function(p){ if (p.carry) return; var key = String(p.date || '').slice(0, 7); collected[key] = (collected[key] || 0) + (+p.amount || 0); });
+  S.pays.forEach(function(p){ if (!realPay(p)) return; var key = String(p.date || '').slice(0, 7); collected[key] = (collected[key] || 0) + (+p.amount || 0); });
   return monthsBack(n).map(function(x){
-    var due = 0; rows.forEach(function(r){ due += monthDue(r.c, r.k, x.y, x.m); });
+    var due = 0; rows.forEach(function(r){ if (r.c.cat !== ARCH) due += monthDue(r.c, r.k, x.y, x.m); });
     return { label: MONTHS[x.m] + ' ' + String(x.y).slice(2), short: MONTHS[x.m].slice(0, 3), due: due, got: collected[x.y + '-' + pad(x.m + 1)] || 0 };
   });
 }
-var ST_COLORS = [['منتظم', '#10b981'], ['متأخر شهر', '#f59e0b'], ['متعثر', '#ef4444'], ['مستأذن', '#3b82f6'], ['خلصان', '#64748b'], ['اتقفل بتسوية', '#94a3b8']];
+var ST_COLORS = [['منتظم', '#10b981'], ['متأخر شهر', '#f59e0b'], ['متعثر', '#ef4444'], ['مستأذن', '#3b82f6'], ['خلصان', '#64748b'], ['اتقفل بتسوية', '#94a3b8'], ['أرشيف', '#475569']];
 function dashHtml(rows){
   var t = iso(today0()), ym = t.slice(0, 7), out = 0, work = 0, late = 0, lateN = 0, perm = 0;
   var cnt = {}; ST_COLORS.forEach(function(x){ cnt[x[0]] = 0; });
@@ -1523,7 +1538,7 @@ function dashHtml(rows){
   });
   var md = monthlyData(rows, 6), cur = md[md.length - 1];
   var todayInst = 0, todayN = 0, todaySale = 0, monSale = 0, monExp = 0;
-  S.pays.forEach(function(p){ if (p.date === t && !p.carry){ todayInst += +p.amount || 0; todayN++; } });
+  S.pays.forEach(function(p){ if (p.date === t && realPay(p)){ todayInst += +p.amount || 0; todayN++; } });
   S.cash.forEach(function(x){ if (x.date === t) todaySale += +x.amount || 0; if (String(x.date).slice(0, 7) === ym) monSale += +x.amount || 0; });
   S.exps.forEach(function(x){ if (String(x.date).slice(0, 7) === ym) monExp += +x.amount || 0; });
   var h = '<div class="big">' +
@@ -1597,7 +1612,7 @@ function contractProfit(c, from, to){
   var ratio = info.ratio, estShare = info.prem > 0 ? info.estPart / info.prem : 0, oldShare = oldExtShare(c) * estRatio();
   var base = (+c.total || 0) - info.prem, cumColl = 0, cumProfit = 0;
   payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function(p){
-    if (p.carry) return;
+    if (!realPay(p)) return;
     var amt = (+p.amount || 0) - (+p.extra || 0), pr, ex = (+p.extra || 0) * oldShare;
     if (p.type === 'تسوية') pr = (cumColl + amt - base) - cumProfit; else pr = ratio * amt;
     cumColl += amt; cumProfit += pr;
