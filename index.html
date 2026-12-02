@@ -1545,16 +1545,18 @@ function renderBox(){
   // close (owner sees the full drawer; staff only their own entries)
   if (!isOwner()) return h + '<p class="note">تقفيل الدرج بيعمله صاحب المحل.</p>';
   var d2s = S.moves.filter(function(m){ return m.kind === 'd2s' && m.date === d; });
-  h += '<div class="card"><h2>من الدرج للخزنة</h2><p class="sub" style="margin-top:0">لو الدرج اتملى وشلت منه فلوس حطيتها في الخزنة قبل التقفيل. بتتخصم من المفروض في الدرج وبتدخل الخزنة على طول.</p>' +
-    '<div class="two" style="align-items:end"><div class="field" style="margin:0"><label for="d2s-amt">المبلغ</label><input id="d2s-amt" type="number" inputmode="decimal" min="0"></div>' +
-    '<button type="button" class="btn primary block" style="margin:0" data-act="addD2s">نقل للخزنة</button></div>' +
+  h += '<div class="card"><h2>فلوس طالعة من الدرج للخزنة أو تسييل</h2><p class="sub" style="margin-top:0">«الخزنة»: الدرج اتملى وشلت منه فلوس للخزنة قبل التقفيل. «فودافون كاش / إنستاباي»: تسييل، حد أخد كاش من الدرج وبعت قصاده تحويل. بتتخصم من المفروض في الدرج وبتدخل الحساب على طول.</p>' +
+    '<div class="pay-form"><div class="field" style="margin:0"><label for="d2s-amt">المبلغ</label><input id="d2s-amt" type="number" inputmode="decimal" min="0"></div>' +
+    acctSel('d2s-to', 'رايحة على') + '<div class="field wide" style="margin:0"><label for="d2s-note">ملاحظة</label><input id="d2s-note" type="text" placeholder="مثلاً: تسييل لفلان"></div></div>' +
+    '<button type="button" class="btn primary block" style="margin:0" data-act="addD2s">تسجيل</button>' +
+    '<p class="sub" style="margin:8px 0 0">لو التحويل جه أكتر من الكاش (عمولة)، سجّل الفرق في الخزنة: «فلوس داخلة (أخرى)» على نفس المحفظة.</p>' +
     (d2s.length ? '<ul class="pay-list" style="margin-top:10px">' + d2s.map(function(m){
-      return '<li><div class="pi"><b>' + fmt(m.amount) + ' جنيه</b><small>' + esc(m.by || '') + (m.at ? ' · ' + esc(m.at) : '') + '</small></div>' + delBtn('delMove', m.id) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
+      return '<li><div class="pi"><b>' + fmt(m.amount) + ' جنيه ← ' + esc(accName(m.to)) + '</b><small>' + (m.note ? esc(m.note) + ' · ' : '') + esc(m.by || '') + (m.at ? ' · ' + esc(m.at) : '') + '</small></div>' + delBtn('delMove', m.id) + '</li>'; }).join('') + '</ul>' : '') + '</div>';
   var r = boxDay(d), cl = S.drawers[d];
   h += '<div class="card"><h2>تقفيل الدرج</h2>' +
     row('رصيد الافتتاح' + (r.openFrom ? ' (فكة ' + fmtISO(r.openFrom) + ')' : ''), r.open) +
     row('+ أقساط كاش', r.inst) + row('+ مقدمات عقود جديدة', r.down) + row('+ بيع كاش', r.sale) + row('− مصروفات', r.exp) +
-    (r.toSafe ? row('− اتنقل للخزنة خلال اليوم', r.toSafe) : '') +
+    (r.toSafe ? row('− طلع من الدرج (للخزنة / تسييل)', r.toSafe) : '') +
     '<div class="rep-row" style="font-size:1.1rem"><span><b>المفروض في الدرج</b></span><b>' + fmt(r.expected) + '</b></div>';
   if (r.instOther || r.saleOther) h += '<p class="sub" style="margin:8px 0 0">تحويلات (فودافون كاش / إنستاباي) مش في الدرج: ' + fmt(r.instOther + r.saleOther) + ' جنيه</p>';
   if (!r.openFrom && !Object.keys(S.drawers).length) h += '<div class="field" style="margin-top:10px"><label for="openbal">رصيد أول يوم (الفكة اللي في الدرج قبل ما تبدأ)</label><input id="openbal" data-s="openBal" type="number" inputmode="decimal" value="' + esc(S.set.openBal || 0) + '"></div>';
@@ -1582,7 +1584,7 @@ function delBtn(act, id){
 function boxText(){
   var d = S.bday, r = boxDay(d), cl = S.drawers[d] || {};
   return 'تقفيل درج ' + fmtISO(d) + ' - ' + S.set.shop +
-    '\nرصيد الافتتاح: ' + fmt(r.open) + '\nأقساط كاش: ' + fmt(r.inst) + '\nمقدمات: ' + fmt(r.down) + '\nبيع كاش: ' + fmt(r.sale) + '\nمصروفات: ' + fmt(r.exp) + (r.toSafe ? '\nاتنقل للخزنة: ' + fmt(r.toSafe) : '') +
+    '\nرصيد الافتتاح: ' + fmt(r.open) + '\nأقساط كاش: ' + fmt(r.inst) + '\nمقدمات: ' + fmt(r.down) + '\nبيع كاش: ' + fmt(r.sale) + '\nمصروفات: ' + fmt(r.exp) + (r.toSafe ? '\nطلع من الدرج (خزنة / تسييل): ' + fmt(r.toSafe) : '') +
     '\nالمفروض: ' + fmt(r.expected) + (cl.counted !== undefined ? '\nالموجود: ' + fmt(cl.counted) + '\nالفرق: ' + fmt(round2(cl.counted - r.expected)) +
     '\nالفكة لبكرة: ' + fmt(cl.left) + '\nاتسلّم: ' + fmt(round2(cl.counted - cl.left)) : '') +
     ((r.instOther + r.saleOther) ? '\nتحويلات: ' + fmt(r.instOther + r.saleOther) : '');
@@ -1939,7 +1941,7 @@ var MOVE_KINDS = [
   ['sw', 'نقل بين الحسابات (تسييل / تحويل داخلي)', 'move'], ['cap', 'رأس مال داخل', 'in'], ['exp', 'مصروف من الخزنة', 'out'], ['zak', 'زكاة', 'out'],
   ['oin', 'فلوس داخلة (أخرى)', 'in'], ['oout', 'فلوس خارجة (أخرى)', 'out']
 ];
-var OLD_KINDS = [['own', 'سحب لصاحب المحل', 'out'], ['d2s', 'من الدرج للخزنة', 'move']];
+var OLD_KINDS = [['own', 'سحب لصاحب المحل', 'out'], ['d2s', 'من الدرج', 'move']];
 ACCT_EXTRA = { drawer: 'الدرج' };
 var PARTNER_KINDS = { pw: 1, pd: 1, sw: 1 };
 function partners(){ return (S.set.partners || []).slice(); }
@@ -2409,9 +2411,10 @@ $('main').addEventListener('click', function(e){
   if (act === 'addD2s'){
     if (!isOwner()) return;
     var da = numIn('d2s-amt'); if (!da){ toast('اكتب المبلغ'); return; }
-    var nw = new Date(), dm = { id: uid(), date: S.bday, kind: 'd2s', from: 'drawer', to: 'safe', amount: da, at: ('0' + nw.getHours()).slice(-2) + ':' + ('0' + nw.getMinutes()).slice(-2),
-      note: '', by: S.user.name, byId: S.user.id };
-    S.moves.push(dm); FB.setDoc('safeMoves/' + dm.id, dm).catch(fail('مقدرتش أحفظ! اتأكد من النت.')); renderAll(); toast('اتنقل ' + fmt(da) + ' للخزنة'); return;
+    var nw = new Date(), dto = ($('d2s-to') || {}).value || 'safe';
+    var dm = { id: uid(), date: S.bday, kind: 'd2s', from: 'drawer', to: dto, amount: da, at: ('0' + nw.getHours()).slice(-2) + ':' + ('0' + nw.getMinutes()).slice(-2),
+      note: ($('d2s-note') || {}).value ? $('d2s-note').value.trim() : '', by: S.user.name, byId: S.user.id };
+    S.moves.push(dm); FB.setDoc('safeMoves/' + dm.id, dm).catch(fail('مقدرتش أحفظ! اتأكد من النت.')); renderAll(); toast('اتسجل ' + fmt(da) + ' ← ' + accName(dto)); return;
   }
   if (act === 'xwal'){ S.xwal = btn.dataset.f; renderAll(); return; }
   if (act === 'saveOpen'){
