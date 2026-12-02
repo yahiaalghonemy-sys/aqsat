@@ -326,6 +326,82 @@ function calc(c){
            X: X, Xraw: Xraw, AO: AO, cov: cov, last: last, extras: AA, settled: settled, pct: pct, extrasPaid: AB };
 }
 /* late duration in months: any day into a month counts as a whole month (63 days = 3 months) */
+function personKey(n){ return arNorm(String(n || '').replace(/\(.*?\)/g, ' ')).replace(/عبد\s+/g, 'عبد').trim().split(/\s+/).slice(0, 2).join(' '); }
+function mergeSugHtml(){
+  var sg = mergeSuggestions(); if (!sg.length) return '';
+  var ex = sg.filter(function(x){ return x.exact; }).length;
+  return '<details style="margin:8px 0"><summary>حسابات مجمعة ليها حسابات قديمة ممكن تتربط (' + sg.length + (ex ? ' · ' + ex + ' مطابقين بالظبط' : '') + ')</summary>' +
+    '<p class="sub">«مطابق» = مجموع دفعات القفل في الحسابات القديمة = إجمالي الحساب المجمع بالظبط. الباقي راجعه قبل الربط: ممكن يكون حساب قديم ملوش علاقة اتقفل في نفس الوقت.</p><ul class="pay-list">' +
+    sg.slice(0, 40).map(function(x){
+      return '<li><div class="pi"><b>' + esc(x.c.name) + ' · #' + x.c.n + (x.exact ? ' <span style="color:var(--good)">✓ مطابق</span>' : '') + '</b><small>إجماليه ' + fmt(x.c.total) + ' · ' +
+        x.cands.map(function(y){ return '#' + y.x.n + ' (' + fmt(y.cp.amount) + ')'; }).join(' + ') + ' = ' + fmt(x.sum) + '</small></div>' +
+        (x.exact ? '<button type="button" class="btn small" data-act="linkAllN" data-n="' + x.c.n + '">ربط</button>' : '') +
+        '<button type="button" class="btn small ghost" data-act="open" data-id="' + x.c.n + '">فتح</button></li>';
+    }).join('') + '</ul>' + (sg.length > 40 ? '<p class="sub">وكمان ' + (sg.length - 40) + '... هيظهروا لما تخلّص اللي فوق.</p>' : '') + (ex ? '<button type="button" class="btn small" data-act="linkExact">اربط كل المطابقين (' + ex + ')</button>' : '') + '</details>';
+}
+function closingPay(src, merged){
+  // the old contract's payment that closed it into the merged account: nearest to the merge (sale) date, within 31 days
+  var best = null, bd = 1e9, t = pd(merged.sold);
+  payList(src).forEach(function(p){
+    if (p.carry) return;
+    var d = Math.abs((pd(p.date) - t) / 86400000);
+    if (d <= 31 && (d < bd || (d === bd && (+p.amount || 0) > (+best.amount || 0)))){ best = p; bd = d; }
+  });
+  return best;
+}
+function linkSrc(c, sc){
+  var cp = closingPay(sc, c); if (!cp) return null;
+  cp.carry = true; cp.carryTo = c.n; savePay(cp);
+  c.merged = true; c.mergeSrc = c.mergeSrc || []; if (c.mergeSrc.indexOf(sc.n) < 0) c.mergeSrc.push(sc.n);
+  return cp;
+}
+function mergeCands(c){
+  var linked = c.mergeSrc || [];
+  if (!c.sold) return [];
+  return S.contracts.filter(function(x){
+    if (x.n === c.n || linked.indexOf(x.n) >= 0) return false;
+    return ((c.phone && x.phone === c.phone) || personKey(x.name) === personKey(c.name)) && closingPay(x, c);
+  }).map(function(x){ return { x: x, cp: closingPay(x, c) }; });
+}
+function mergeSuggestions(){
+  var out = [];
+  S.contracts.forEach(function(c){
+    if (!isMerged(c) || c.manualProfit !== undefined) return;
+    var cs = mergeCands(c); if (!cs.length) return;
+    var sum = 0; cs.forEach(function(x){ sum += +x.cp.amount || 0; });
+    var left = (+c.total || 0) - carriedLinked(c);
+    out.push({ c: c, cands: cs, sum: round2(sum), exact: Math.abs(sum - left) < 1 });
+  });
+  return out.sort(function(a, b){ return (b.exact - a.exact) || a.c.n - b.c.n; });
+}
+function carriedLinked(c){ var t = 0; (c.mergeSrc || []).forEach(function(n){ var sc = findC(n); if (sc) t += carriedFrom(sc, c.n); }); return t; }
+function mergeCard(c){
+  var on = isMerged(c), info = profitInfo(c);
+  var h = '<div class="card"><details' + (on && !(c.mergeSrc || []).length && c.manualProfit === undefined ? '' : '') + '><summary>حساب مجمع وربحه' + (on ? ' ✓' : '') + '</summary>';
+  if (!on){
+    return h + '<p class="sub" style="margin-top:6px">لو الحساب ده اتعمل من تجميع باقي حسابات قديمة، علّمه «مجمع» عشان ربحه يتحسب صح.</p><button type="button" class="btn small" data-act="mergeOn">ده حساب مجمع</button></details></div>';
+  }
+  h += '<p class="sub" style="margin-top:6px">إجماليه = مجموع الباقي من الحسابات القديمة، فربحه هو الربح اللي كان لسه جوه الباقي ده. اربط الحسابات القديمة لو موجودة: الدفعة اللي اتقفلت بيها هتتعلّم «ترحيل» (مش فلوس)، والربح يتحسب بنسبتها. اللي مش مربوط بيتحسب بزيادة ' + markupPct() + '%.</p>';
+  if (info) h += '<div class="just" style="display:block;margin-bottom:10px">' + row('ربح الحساب', Math.round(info.prem)) + row('منه تقديري', Math.round(info.estPart)) + '<p class="sub" style="margin:0">' + Math.round(info.ratio * 1000) / 10 + '% من كل قسط · ' + ({ linked: 'من الحسابات القديمة', est: 'تقديري', manual: 'متكتب يدوي' }[info.kind] || '') + '</p></div>';
+  var linked = c.mergeSrc || [];
+  if (linked.length) h += '<h3 style="font-size:.9rem;margin:8px 0">الحسابات القديمة المربوطة</h3><ul class="pay-list">' + linked.map(function(n){
+    var sc = findC(n), si = sc && profitInfo(sc);
+    return '<li><div class="pi"><b>#' + n + (sc ? ' · ' + esc(sc.name) : ' (مش موجود)') + '</b><small>ترحيل ' + (sc ? fmt(carriedFrom(sc, c.n)) : 0) + (si ? ' · ربحه ' + Math.round(si.ratio * 100) + '% من كل قسط' : '') + '</small></div>' +
+      '<button type="button" class="x" data-act="unlinkSrc" data-n="' + n + '" aria-label="فك الربط">×</button></li>';
+  }).join('') + '</ul>';
+  var cands = mergeCands(c).map(function(y){ return y.x; });
+  if (cands.length) h += '<h3 style="font-size:.9rem;margin:8px 0">حسابات قديمة لنفس العميل اتقفلت قريب من يوم التجميع</h3><ul class="pay-list">' + cands.slice(0, 8).map(function(x){
+    var cp = closingPay(x, c);
+    return '<li><div class="pi"><b>#' + x.n + ' · ' + esc(x.name) + '</b><small>دفعة ' + fmt(cp.amount) + ' يوم ' + fmtISO(cp.date) + (x.device ? ' · ' + esc(x.device) : '') + '</small></div>' +
+      '<button type="button" class="btn small" data-act="linkSrc" data-n="' + x.n + '">ربط</button></li>';
+  }).join('') + '</ul>';
+  h += '<div class="two" style="align-items:end;margin-top:8px"><div class="field" style="margin:0"><label for="mg-n">ربط برقم عقد</label><input id="mg-n" type="number" inputmode="numeric" placeholder="رقم العقد القديم"></div>' +
+    '<button type="button" class="btn small block" style="margin:0" data-act="linkSrc">ربط</button></div>';
+  h += '<div class="two" style="align-items:end;margin-top:8px"><div class="field" style="margin:0"><label for="mg-man">أو اكتب ربحه بإيدك (جنيه)</label><input id="mg-man" type="number" inputmode="decimal" min="0" placeholder="فاضي = يتحسب لوحده" value="' + (c.manualProfit !== undefined ? esc(c.manualProfit) : '') + '"></div>' +
+    '<button type="button" class="btn small block" style="margin:0" data-act="saveManual">حفظ</button></div>';
+  if (!linked.length) h += '<button type="button" class="btn small ghost" style="margin:10px 0 0" data-act="mergeOff">ده مش حساب مجمع</button>';
+  return h + '</details></div>';
+}
 function permHint(c, k, inst){
   if (!(inst >= 1 && inst <= c.months)) return 'رقم القسط لازم يكون بين 1 و ' + c.months;
   if (!k.bg) return '';
@@ -1051,7 +1127,7 @@ function renderList(){
     if (WORK[k.status]){ work++; remain += k.rem; }
     if (k.status === 'متأخر شهر' || k.status === 'متعثر'){ lateN++; lateSum += k.late; }
   });
-  S.pays.forEach(function(p){ if (p.date === t && (isOwner() || p.byId === (S.user && S.user.id))) todaySum += +p.amount || 0; });
+  S.pays.forEach(function(p){ if (p.date === t && !p.carry && (isOwner() || p.byId === (S.user && S.user.id))) todaySum += +p.amount || 0; });
   var h = tabs('list');
   if (S.mode === 'pending') h += '<p class="loading">جاري تحميل العملاء...</p>';
   h += '<div class="tiles"><div class="tile"><span>عقود شغالة</span><b>' + work + '</b></div>' +
@@ -1087,8 +1163,8 @@ function renderList(){
 
 var SPLIT = 'كاش + تحويل';
 var METHODS = ['كاش', 'فودافون كاش', 'إنستاباي', SPLIT];
-function cashOf(x){ var a = +x.amount || 0; if (!x.method || x.method === 'كاش') return a; if (x.method === SPLIT) return round2(a - (+x.xfer || 0)); return 0; }
-function xferOf(x){ return round2((+x.amount || 0) - cashOf(x)); }
+function cashOf(x){ if (x.carry) return 0; var a = +x.amount || 0; if (!x.method || x.method === 'كاش') return a; if (x.method === SPLIT) return round2(a - (+x.xfer || 0)); return 0; }
+function xferOf(x){ if (x.carry) return 0; return round2((+x.amount || 0) - cashOf(x)); }
 function splitField(id, wrap){ return '<div class="field" id="' + wrap + '" style="margin:0" hidden><label for="' + id + '">منها تحويل (فودافون كاش / إنستاباي)</label><input id="' + id + '" type="number" inputmode="decimal" min="0" step="any"></div>'; }
 function readSplit(method, amount, id){
   if (method !== SPLIT) return { ok: true, xfer: 0 };
@@ -1142,7 +1218,7 @@ function payRowsHtml(c){
   if (!list.length) return '<p class="empty" style="margin:0">لسه مفيش دفعات متسجلة.</p>';
   return '<ul class="pay-list">' + list.map(function(p){
     var conf = S.confirm === 'dp:' + p.id;
-    var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.note ? ' · ' + esc(p.note) : '');
+    var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.carry ? ' · <b style="color:var(--accent)">ترحيل لحساب تاني (مش فلوس)</b>' : '') + (p.note ? ' · ' + esc(p.note) : '');
     return '<li><div class="pi"><b>' + fmt(p.amount) + ' جنيه</b><small>' + sub + '</small></div>' +
       (c.phone ? '<a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.phone, receiptText(c, p))) + '">إيصال</a>' : '') +
       (!isOwner() ? '' : conf ? '<button type="button" class="btn small danger" data-act="delPay" data-p="' + esc(p.id) + '">تأكيد المسح</button>' :
@@ -1166,7 +1242,7 @@ function renderDetail(c){
     '<div><span>آخر دفعة</span><b>' + (k.last ? fmtISO(k.last) : '-') + '</b></div>' +
     '<div><span>السعر الكاش</span><b>' + fmt(c.cash) + '</b></div>' +
     '<div><span>المقدم</span><b>' + fmt(c.down) + '</b></div>' +
-    (isOwner() && profitRatio(c) !== null ? '<div><span>ربح التقسيط</span><b>' + fmt(contractPremium(c)) + ' (' + Math.round(profitRatio(c) * 100) + '% من كل قسط)</b></div>' : '') +
+    (isOwner() && profitRatio(c) !== null ? '<div><span>ربح التقسيط' + ({ linked: ' (من الحسابات القديمة)', est: ' (تقديري)', manual: ' (يدوي)' }[profitInfo(c).kind] || '') + '</span><b>' + fmt(contractPremium(c)) + ' (' + Math.round(profitRatio(c) * 100) + '% من كل قسط)</b></div>' : '') +
     (c.sold ? '<div><span>تاريخ البيع</span><b>' + fmtISO(c.sold) + '</b></div>' : '') +
     (k.extras ? '<div><span>إضافات على الحساب</span><b>' + fmt(k.extras) + '</b></div><div><span>اتدفع من الإضافات</span><b>' + fmt(k.extrasPaid) +
       (k.extras - k.extrasPaid > 0.5 ? ' <small style="color:var(--bad)">(باقي ' + fmt(round2(k.extras - k.extrasPaid)) + ')</small>' : ' <small style="color:var(--good)">(خلصت)</small>') + '</b></div>' : '') +
@@ -1219,13 +1295,17 @@ function renderDetail(c){
   h += '<div class="card"><details><summary>إضافات على الحساب' + ((c.ext || []).length ? ' (' + c.ext.length + ')' : '') + '</summary>';
   h += '<p class="sub" style="margin-top:6px">حاجة العميل خدها وتتزوّد على قسطه ومالهاش ميعاد.</p>';
   if ((c.ext || []).length) h += '<ul class="pay-list">' + c.ext.slice().sort(function(x, y){ return String(x.date || '') < String(y.date || '') ? -1 : 1; }).map(function(x){
-    return '<li><div class="pi"><b>' + fmt(x.amount) + ' جنيه · ' + esc(x.item || '') + '</b><small>' + fmtISO(x.date) + (x.note ? ' · ' + esc(x.note) : '') + '</small></div>' +
-      (isOwner() ? '<button type="button" class="x" data-act="delExt" data-p="' + esc(x.id) + '" aria-label="امسح الإضافة">×</button>' : '') + '</li>';
+    var od = isOldExt(x);
+    return '<li><div class="pi"><b>' + fmt(x.amount) + ' جنيه · ' + esc(x.item || '') + '</b><small>' + fmtISO(x.date) + (x.note ? ' · ' + esc(x.note) : '') + (od ? ' · <b style="color:var(--accent)">باقي حساب قديم (فيه ربح)</b>' : '') + '</small></div>' +
+      (isOwner() ? '<button type="button" class="btn small ghost" data-act="extOld" data-p="' + esc(x.id) + '" title="باقي حساب قديم؟">' + (od ? 'مش حساب قديم' : 'حساب قديم') + '</button>' +
+        '<button type="button" class="x" data-act="delExt" data-p="' + esc(x.id) + '" aria-label="امسح الإضافة">×</button>' : '') + '</li>';
   }).join('') + '</ul>';
   h += '<div class="pay-form" style="margin-top:10px"><div class="field" style="margin:0"><label for="ex-item">الصنف</label><input id="ex-item" type="text"></div>' +
     '<div class="field" style="margin:0"><label for="ex-amt">المبلغ</label><input id="ex-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
     '<div class="field wide" style="margin:0"><label for="ex-date">التاريخ</label><input id="ex-date" type="date" value="' + iso(today0()) + '"></div></div>' +
+    '<label class="chk" style="display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:.9rem"><input id="ex-old" type="checkbox" style="width:auto">ده باقي حساب قديم اتنقل هنا (فيه ربح تقسيط)</label>' +
     '<button type="button" class="btn small" data-act="addExt">أضف على الحساب</button></details></div>';
+  if (isOwner()) h += mergeCard(c);
 
   h += '<div class="card"><details><summary>أذونات الأقساط' + ((c.perms || []).length ? ' (' + c.perms.length + ')' : '') + '</summary>';
   h += '<p class="sub" style="margin-top:6px">لو العميل استأذن في قسط، بيتأجل شهر ومش بيتحسب عليه تأخير.</p>';
@@ -1386,7 +1466,7 @@ function payTimeline(c, k){
   var out = [], paidBefore = 0, K = k.A.length;
   payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function(p){
     var amt = (+p.amount || 0) - (+p.extra || 0);
-    if (p.type === 'تسوية' || !k.bg){ paidBefore += amt; return; }
+    if (p.type === 'تسوية' || p.carry || !k.bg){ paidBefore += amt; return; }
     var cov = 0; while (cov < K && k.cum[cov + 1] <= paidBefore + 0.5) cov++;
     var inst = cov + 1;
     if (inst <= K){
@@ -1424,7 +1504,7 @@ function monthsBack(n){
 }
 function monthlyData(rows, n){
   var collected = {};
-  S.pays.forEach(function(p){ var key = String(p.date || '').slice(0, 7); collected[key] = (collected[key] || 0) + (+p.amount || 0); });
+  S.pays.forEach(function(p){ if (p.carry) return; var key = String(p.date || '').slice(0, 7); collected[key] = (collected[key] || 0) + (+p.amount || 0); });
   return monthsBack(n).map(function(x){
     var due = 0; rows.forEach(function(r){ due += monthDue(r.c, r.k, x.y, x.m); });
     return { label: MONTHS[x.m] + ' ' + String(x.y).slice(2), short: MONTHS[x.m].slice(0, 3), due: due, got: collected[x.y + '-' + pad(x.m + 1)] || 0 };
@@ -1442,7 +1522,7 @@ function dashHtml(rows){
   });
   var md = monthlyData(rows, 6), cur = md[md.length - 1];
   var todayInst = 0, todayN = 0, todaySale = 0, monSale = 0, monExp = 0;
-  S.pays.forEach(function(p){ if (p.date === t){ todayInst += +p.amount || 0; todayN++; } });
+  S.pays.forEach(function(p){ if (p.date === t && !p.carry){ todayInst += +p.amount || 0; todayN++; } });
   S.cash.forEach(function(x){ if (x.date === t) todaySale += +x.amount || 0; if (String(x.date).slice(0, 7) === ym) monSale += +x.amount || 0; });
   S.exps.forEach(function(x){ if (String(x.date).slice(0, 7) === ym) monExp += +x.amount || 0; });
   var h = '<div class="big">' +
@@ -1463,26 +1543,64 @@ function dashHtml(rows){
 }
 
 /* ---------- semi-annual stock-take: profit realised in proportion to the money collected ---------- */
-function contractPremium(c){
-  // the shop's profit on an installment contract: what the installments add on top of the cash price (cash price = cost)
-  return round2((+c.total || 0) - Math.max(0, (+c.cash || 0) - (+c.down || 0)));
+/* merged accounts (several old balances put together): their total is exactly the sum of what was left on the old contracts,
+   so their profit is the profit still inside those old balances. Known old contracts give the exact share; the rest uses the
+   shop's usual markup (S.set.markup, % added on top of cash price minus down payment). */
+function markupPct(){ var m = +S.set.markup; return m > 0 ? m : 37; }
+function estRatio(){ var m = markupPct(); return m / (100 + m); }
+function isMerged(c){
+  if (c.merged === false) return false;
+  if (c.merged || /مجمع/.test(c.name || '')) return true;
+  var cash = +c.cash || 0, tot = +c.total || 0;
+  return cash > 0 && tot > 0 && Math.abs(cash - tot) < 1 && !(+c.down > 0);
 }
-function profitRatio(c){
-  var tot = +c.total || 0;
-  if (!(tot > 0) || !(+c.cash > 0)) return null;
-  return contractPremium(c) / tot;
+function carriedFrom(src, toN){ var t = 0; payList(src).forEach(function(p){ if (p.carry && (toN === undefined || p.carryTo === toN)) t += +p.amount || 0; }); return round2(t); }
+function profitInfo(c, depth){
+  // -> { prem, ratio, kind: 'real' | 'linked' | 'est' | 'manual', estPart } or null when the cash price is missing
+  var tot = +c.total || 0; depth = depth || 0;
+  if (!(tot > 0)) return null;
+  if (c.manualProfit !== undefined && c.manualProfit !== null && c.manualProfit !== ''){
+    var mp = Math.max(0, Math.min(tot, +c.manualProfit || 0)); return { prem: round2(mp), ratio: mp / tot, kind: 'manual', estPart: 0 };
+  }
+  if (isMerged(c) && depth < 5){
+    var prem = 0, carried = 0;
+    (c.mergeSrc || []).forEach(function(n){
+      var sc = findC(n); if (!sc) return;
+      var amt = carriedFrom(sc, c.n); if (!amt) return;
+      var si = profitInfo(sc, depth + 1), r = si ? si.ratio : estRatio();
+      prem += amt * r; carried += amt;
+    });
+    var rest = Math.max(0, tot - carried), estPart = rest * estRatio();
+    prem += estPart;
+    return { prem: round2(prem), ratio: prem / tot, kind: carried > 0 ? 'linked' : 'est', estPart: round2(estPart) };
+  }
+  if (!(+c.cash > 0)) return null;
+  var pr = round2(tot - Math.max(0, (+c.cash || 0) - (+c.down || 0)));
+  return { prem: pr, ratio: pr / tot, kind: 'real', estPart: 0 };
+}
+function contractPremium(c){ var i = profitInfo(c); return i ? i.prem : 0; }
+function profitRatio(c){ var i = profitInfo(c); return i ? i.ratio : null; }
+var OLD_EXT_RE = /باقي|باقى|حساب قديم|متبقي|متبقى|رصيد قديم/;
+function isOldExt(x){ return x.old === undefined ? OLD_EXT_RE.test(x.item || '') : !!x.old; }
+function oldExtShare(c){
+  var all = 0, old = 0; (c.ext || []).forEach(function(x){ all += +x.amount || 0; if (isOldExt(x)) old += +x.amount || 0; });
+  return all > 0 ? old / all : 0;
 }
 function contractProfit(c, from, to){
   // profit that came in between from..to: each installment pound carries premium/total; the down payment carries none;
   // a settlement realises whatever premium is left after its discount
-  var ratio = profitRatio(c), r = { got: 0, coll: 0 };
-  if (ratio === null) return null;
-  var base = Math.max(0, (+c.cash || 0) - (+c.down || 0)), cumColl = 0, cumProfit = 0;
+  // payments marked «ترحيل» moved the balance to another account: no money came in, so no profit here
+  // (the profit inside that balance is counted on the account it moved to, when it's actually collected)
+  var info = profitInfo(c), r = { got: 0, coll: 0, est: 0 };
+  if (!info) return null;
+  var ratio = info.ratio, estShare = info.prem > 0 ? info.estPart / info.prem : 0, oldShare = oldExtShare(c) * estRatio();
+  var base = (+c.total || 0) - info.prem, cumColl = 0, cumProfit = 0;
   payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function(p){
-    var amt = (+p.amount || 0) - (+p.extra || 0), pr;
+    if (p.carry) return;
+    var amt = (+p.amount || 0) - (+p.extra || 0), pr, ex = (+p.extra || 0) * oldShare;
     if (p.type === 'تسوية') pr = (cumColl + amt - base) - cumProfit; else pr = ratio * amt;
     cumColl += amt; cumProfit += pr;
-    if (p.date >= from && p.date <= to){ r.got += pr; r.coll += amt; }
+    if (p.date >= from && p.date <= to){ r.got += pr + ex; r.coll += amt; r.est += pr * estShare + ex; }
   });
   return r;
 }
@@ -1509,11 +1627,12 @@ function profitHtml(rows){
   var h = '<div class="filters">' + presets.map(function(x){ return '<button type="button" data-act="prPreset" data-f="' + x[0] + '" aria-pressed="' + ((S.prPreset || 'half') === x[0]) + '">' + x[1] + '</button>'; }).join('') + '</div>';
   if ((S.prPreset || 'half') === 'custom') h += '<div class="card"><div class="two"><div class="field" style="margin:0"><label for="prf">من</label><input id="prf" data-s="prFrom" type="date" value="' + esc(from) + '"></div>' +
     '<div class="field" style="margin:0"><label for="prt">لحد</label><input id="prt" data-s="prTo" type="date" value="' + esc(to) + '"></div></div></div>';
-  var inst = 0, coll = 0, noCash = [], unreal = { ok: 0, late: 0 };
+  var inst = 0, coll = 0, estG = 0, noCash = [], unreal = { ok: 0, late: 0 }, mergedN = { linked: 0, est: 0, manual: 0 };
   rows.forEach(function(r){
     var cp = contractProfit(r.c, from, to);
     if (!cp){ if (WORK[r.k.status]) noCash.push(r); return; }
-    inst += cp.got; coll += cp.coll;
+    inst += cp.got; coll += cp.coll; estG += cp.est;
+    var pi = profitInfo(r.c); if (WORK[r.k.status] && pi && mergedN[pi.kind] !== undefined) mergedN[pi.kind]++;
     if (WORK[r.k.status]){
       var left = profitRatio(r.c) * Math.max(0, (+r.c.total || 0) - r.k.instPaid);
       if (r.k.status === 'متأخر شهر' || r.k.status === 'متعثر') unreal.late += left; else unreal.ok += left;
@@ -1538,7 +1657,7 @@ function profitHtml(rows){
   h += '<div class="big"><div class="k green"><span>صافي الربح</span><b>' + fmt(Math.round(net)) + '</b><small>من غير المصاريف اليومية</small></div>' +
     '<div class="k blue"><span>بعد المصاريف اليومية</span><b>' + fmt(Math.round(netExp)) + '</b><small>مصاريف ' + fmt(Math.round(exp)) + '</small></div></div>';
   h += '<div class="card"><h2>التفاصيل</h2>' + row('ربح الأقساط اللي اتحصّلت', Math.round(inst)) +
-    '<p class="sub" style="margin:0 0 4px">من ' + fmt(Math.round(coll)) + ' جنيه أقساط اتحصّلت في الفترة</p>' +
+    '<p class="sub" style="margin:0 0 4px">من ' + fmt(Math.round(coll)) + ' جنيه أقساط اتحصّلت في الفترة' + (estG >= 1 ? ' · منه <b>' + fmt(Math.round(estG)) + ' ربح تقديري</b> (حسابات مجمعة وباقي حسابات قديمة أصلها مش معروف، محسوب بزيادة ' + markupPct() + '%)' : '') + '</p>' +
     (zRows ? zRows.replace(/<span>/g, '<span>− ') : row('− الزكاة', 0)) +
     '<div class="rep-row" style="font-size:1.05rem"><span><b>صافي الربح</b></span><b>' + fmt(Math.round(net)) + '</b></div>' +
     row('− المصاريف اليومية', Math.round(exp)) +
@@ -1559,6 +1678,13 @@ function profitHtml(rows){
     '<div class="field" style="margin:0"><label for="zk-amt">المبلغ</label><input id="zk-amt" type="number" inputmode="decimal" min="0"></div>' +
     '<div class="field" style="margin:0"><label for="zk-date">من تاريخ</label><input id="zk-date" type="date" value="' + iso(today0()) + '"></div></div>' +
     '<button type="button" class="btn block" style="margin-bottom:0" data-act="addZakat">إضافة مبلغ زكاة سنة</button></div>';
+  h += '<div class="card"><h2>الحسابات المجمعة</h2><p class="sub" style="margin-top:0">إجمالي الحساب المجمع = مجموع الباقي من الحسابات القديمة، فربحه هو الربح اللي كان لسه جوه الباقي ده. ' +
+    'لو الحسابات القديمة مربوطة بيه (من صفحة العميل) بيتحسب بنسبتها بالظبط، والباقي بنسبة الزيادة المعتادة دي. ونفس الكلام لـ«باقي حساب قديم» في الإضافات.</p>' +
+    row('مربوطة بحساباتها القديمة', mergedN.linked) + row('بالنسبة المعتادة', mergedN.est) + row('ربحها متكتب يدوي', mergedN.manual) +
+    '<div class="two" style="align-items:end;margin-top:8px"><div class="field" style="margin:0"><label for="mk-pct">نسبة الزيادة المعتادة على الباقي بعد المقدم %</label><input id="mk-pct" type="number" inputmode="decimal" min="1" max="200" value="' + markupPct() + '"></div>' +
+    '<button type="button" class="btn small block" style="margin:0" data-act="saveMarkup">حفظ</button></div>' +
+    mergeSugHtml() +
+    '<p class="sub" style="margin:6px 0 0">زيادة ' + markupPct() + '% يعني ' + Math.round(estRatio() * 1000) / 10 + '% من كل قسط ربح. متوسط عقود المحل اللي سعرها الكاش معروف: زيادة حوالي 37%.</p></div>';
   h += '<div class="card"><h2>ربح لسه برّه عند العملاء</h2><p class="sub" style="margin-top:0">ربح التقسيط اللي جوه الأقساط اللي لسه ما اتدفعتش.</p>' +
     row('عند المنتظمين', Math.round(unreal.ok)) + row('عند المتأخرين والمتعثرين', Math.round(unreal.late)) + '</div>';
   if (noCash.length) h += '<div class="card"><h2>عقود ناقصها السعر الكاش (' + noCash.length + ')</h2><p class="sub" style="margin-top:0">مش داخلين في الربح لحد ما يتكتبلهم السعر الكاش من «تعديل العقد».</p><ul class="pay-list">' +
@@ -2163,6 +2289,18 @@ $('main').addEventListener('click', function(e){
   if (act === 'xlCancel'){ S.xlPlan = null; renderAll(); return; }
   if (act === 'copyBox'){ copyText(boxText()); return; }
   if (act === 'repTab'){ S.repTab = btn.dataset.f; S.limit = 60; renderAll(); window.scrollTo(0, 0); return; }
+  if (act === 'linkAllN' || act === 'linkExact'){
+    if (!isOwner()) return;
+    var targets = act === 'linkExact' ? mergeSuggestions().filter(function(x){ return x.exact; }).map(function(x){ return x.c; }) : [findC(parseInt(btn.dataset.n, 10))];
+    var ln = 0;
+    targets.forEach(function(tc){ if (!tc) return; mergeCands(tc).forEach(function(y){ if (linkSrc(tc, y.x)) ln++; }); saveContract(tc); });
+    renderAll(); toast('اتربط ' + ln + ' حساب قديم'); return;
+  }
+  if (act === 'saveMarkup'){
+    if (!isOwner()) return;
+    var mk = parseFloat($('mk-pct').value); if (!(mk > 0 && mk <= 200)){ toast('اكتب نسبة بين 1 و 200'); return; }
+    S.set.markup = mk; saveSettings(); renderAll(); toast('اتحفظت'); return;
+  }
   if (act === 'addZakat'){
     if (!isOwner()) return;
     var za = parseFloat($('zk-amt').value), zd = $('zk-date').value;
@@ -2209,8 +2347,36 @@ $('main').addEventListener('click', function(e){
     if (!(ea > 0)){ toast('اكتب مبلغ الإضافة'); return; }
     var ed = $('ex-date').value || iso(today0());
     if (ed > iso(today0())){ toast('التاريخ لسه مجاش'); return; }
-    c.ext = c.ext || []; c.ext.push({ id: uid(), date: ed, item: ei, amount: round2(ea), note: '' });
+    c.ext = c.ext || []; c.ext.push({ id: uid(), date: ed, item: ei, amount: round2(ea), note: '', old: !!($('ex-old') && $('ex-old').checked) });
     saveContract(c); renderAll(); toast('اتضافت على الحساب');
+  } else if (act === 'extOld'){
+    if (!isOwner()) return;
+    (c.ext || []).forEach(function(x){ if (x.id === btn.dataset.p) x.old = !isOldExt(x); }); saveContract(c); renderAll();
+  } else if (act === 'mergeOn' || act === 'mergeOff'){
+    if (!isOwner()) return;
+    c.merged = act === 'mergeOn'; saveContract(c); renderAll();
+  } else if (act === 'linkSrc'){
+    if (!isOwner()) return;
+    var sn = parseInt(btn.dataset.n || ($('mg-n') || {}).value, 10), sc = findC(sn);
+    if (!sc || sc.n === c.n){ toast('رقم العقد مش موجود'); return; }
+    if ((c.mergeSrc || []).indexOf(sn) >= 0){ toast('مربوط قبل كده'); return; }
+    var cp = linkSrc(c, sc);
+    if (!cp){ toast('مفيش في العقد ده دفعة قريبة من يوم التجميع تتعلّم ترحيل'); return; }
+    saveContract(c); renderAll(); toast('اتربط #' + sn + ' · ترحيل ' + fmt(cp.amount));
+  } else if (act === 'linkAll'){
+    if (!isOwner()) return;
+    var lc = 0; mergeCands(c).forEach(function(x){ if (linkSrc(c, x.x)) lc++; });
+    saveContract(c); renderAll(); toast('اتربط ' + lc + ' حساب');
+  } else if (act === 'unlinkSrc'){
+    if (!isOwner()) return;
+    var un = parseInt(btn.dataset.n, 10), uc = findC(un);
+    if (uc) payList(uc).forEach(function(pp){ if (pp.carry && pp.carryTo === c.n){ delete pp.carry; delete pp.carryTo; savePay(pp); } });
+    c.mergeSrc = (c.mergeSrc || []).filter(function(n){ return n !== un; }); saveContract(c); renderAll();
+  } else if (act === 'saveManual'){
+    if (!isOwner()) return;
+    var mv2 = ($('mg-man') || {}).value;
+    if (mv2 === '' || mv2 == null){ delete c.manualProfit; } else { var mvn = parseFloat(mv2); if (!(mvn >= 0)){ toast('اكتب رقم صح'); return; } c.manualProfit = round2(mvn); }
+    saveContract(c); renderAll(); toast('اتحفظ');
   } else if (act === 'delExt'){
     if (!isOwner()) return;
     c.ext = (c.ext || []).filter(function(x){ return x.id !== btn.dataset.p; }); saveContract(c); renderAll();
