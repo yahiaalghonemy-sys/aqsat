@@ -956,12 +956,30 @@ var ARCH = 'Archive';
 var DONE = { 'خلصان': 1, 'اتقفل بتسوية': 1, 'أرشيف': 1 };
 /* money that really came in: not a «ترحيل», and not a payment carried over from the Excel archive (the owner's archive closings
    include balances moved into merged accounts, so the archive's Excel payments are not trusted as cash). Payments recorded in the app are real. */
-var archSet = null, archSetAt = -1;
-function archNums(){
-  if (archSetAt !== S.contracts.length || !archSet){ archSet = {}; S.contracts.forEach(function(c){ if (c.cat === ARCH) archSet[c.n] = 1; }); archSetAt = S.contracts.length; }
-  return archSet;
+/* an archived contract's last Excel payment is a merge closing (not money) when a merged account for the same customer
+   was opened within a month of it. Every other payment, archived or not, is real money and counts. */
+var autoCarry = null, autoKey = '';
+function autoCarries(){
+  var key = S.contracts.length + ':' + S.pays.length;
+  if (autoCarry && autoKey === key) return autoCarry;
+  autoCarry = {}; autoKey = key;
+  var merged = S.contracts.filter(function(c){ return isMerged(c) && c.sold; });
+  if (!merged.length) return autoCarry;
+  S.contracts.forEach(function(c){
+    if (c.cat !== ARCH) return;
+    var ps = payList(c).filter(function(p){ return !p.byId && !p.carry; });
+    if (!ps.length) return;
+    var last = ps.reduce(function(a, b){ return b.date > a.date ? b : a; }), t = pd(last.date), pk = personKey(c.name);
+    var hit = merged.some(function(m){
+      if (m.n === c.n) return false;
+      if (!((c.phone && m.phone === c.phone) || personKey(m.name) === pk)) return false;
+      return Math.abs((pd(m.sold) - t) / 86400000) <= 31;
+    });
+    if (hit) ps.forEach(function(p){ if (p.date === last.date) autoCarry[p.id] = 1; });
+  });
+  return autoCarry;
 }
-function realPay(p){ return !p.carry && !(!p.byId && archNums()[p.n]); }
+function realPay(p){ return !p.carry && !(p.id && autoCarries()[p.id]); }
 var WORK = { 'منتظم': 1, 'متأخر شهر': 1, 'متعثر': 1, 'مستأذن': 1 };
 var ORDER = { 'متعثر': 0, 'متأخر شهر': 1, 'مستأذن': 2, 'منتظم': 3 };
 /* ---------- advanced customer filter ---------- */
@@ -1234,7 +1252,7 @@ function payRowsHtml(c){
   if (!list.length) return '<p class="empty" style="margin:0">لسه مفيش دفعات متسجلة.</p>';
   return '<ul class="pay-list">' + list.map(function(p){
     var conf = S.confirm === 'dp:' + p.id;
-    var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.carry ? ' · <b style="color:var(--accent)">ترحيل لحساب تاني (مش فلوس)</b>' : '') + (p.note ? ' · ' + esc(p.note) : '');
+    var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.carry ? ' · <b style="color:var(--accent)">ترحيل لحساب تاني (مش فلوس)</b>' : (!realPay(p) ? ' · <b style="color:var(--accent)">غالباً ترحيل لحساب مجمع (مش بيتحسب)</b>' : '')) + (p.note ? ' · ' + esc(p.note) : '');
     return '<li><div class="pi"><b>' + fmt(p.amount) + ' جنيه</b><small>' + sub + '</small></div>' +
       (c.phone ? '<a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.phone, receiptText(c, p))) + '">إيصال</a>' : '') +
       (!isOwner() ? '' : conf ? '<button type="button" class="btn small danger" data-act="delPay" data-p="' + esc(p.id) + '">تأكيد المسح</button>' :
