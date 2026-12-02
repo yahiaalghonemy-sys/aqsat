@@ -979,7 +979,8 @@ function autoCarries(){
   });
   return autoCarry;
 }
-function realPay(p){ return !p.carry && !(p.id && autoCarries()[p.id]); }
+var DISC = 'خصم';  // a discount the owner gave: lowers what the customer owes, but no money came in and it comes out of the profit
+function realPay(p){ return !p.carry && p.type !== DISC && !(p.id && autoCarries()[p.id]); }
 var WORK = { 'منتظم': 1, 'متأخر شهر': 1, 'متعثر': 1, 'مستأذن': 1 };
 var ORDER = { 'متعثر': 0, 'متأخر شهر': 1, 'مستأذن': 2, 'منتظم': 3 };
 /* ---------- advanced customer filter ---------- */
@@ -1197,8 +1198,8 @@ function renderList(){
 
 var SPLIT = 'كاش + تحويل';
 var METHODS = ['كاش', 'فودافون كاش', 'إنستاباي', SPLIT];
-function cashOf(x){ if (x.carry) return 0; var a = +x.amount || 0; if (!x.method || x.method === 'كاش') return a; if (x.method === SPLIT) return round2(a - (+x.xfer || 0)); return 0; }
-function xferOf(x){ if (x.carry) return 0; return round2((+x.amount || 0) - cashOf(x)); }
+function cashOf(x){ if (x.carry || x.type === DISC) return 0; var a = +x.amount || 0; if (!x.method || x.method === 'كاش') return a; if (x.method === SPLIT) return round2(a - (+x.xfer || 0)); return 0; }
+function xferOf(x){ if (x.carry || x.type === DISC) return 0; return round2((+x.amount || 0) - cashOf(x)); }
 function splitField(id, wrap){ return '<div class="field" id="' + wrap + '" style="margin:0" hidden><label for="' + id + '">منها تحويل (فودافون كاش / إنستاباي)</label><input id="' + id + '" type="number" inputmode="decimal" min="0" step="any"></div>'; }
 function readSplit(method, amount, id){
   if (method !== SPLIT) return { ok: true, xfer: 0 };
@@ -1252,9 +1253,10 @@ function payRowsHtml(c){
   if (!list.length) return '<p class="empty" style="margin:0">لسه مفيش دفعات متسجلة.</p>';
   return '<ul class="pay-list">' + list.map(function(p){
     var conf = S.confirm === 'dp:' + p.id;
-    var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.carry ? ' · <b style="color:var(--accent)">ترحيل لحساب تاني (مش فلوس)</b>' : (!realPay(p) ? ' · <b style="color:var(--accent)">غالباً ترحيل لحساب مجمع (مش بيتحسب)</b>' : '')) + (p.note ? ' · ' + esc(p.note) : '');
+    var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method && p.type !== DISC ? ' · ' + esc(p.method) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.type === DISC ? ' · <b style="color:var(--warn-ink)">خصم من صاحب المحل (مش فلوس، وبيتخصم من الربح)</b>' : '') + (p.carry ? ' · <b style="color:var(--accent)">ترحيل لحساب تاني (مش فلوس)</b>' : (p.id && autoCarries()[p.id] ? ' · <b style="color:var(--accent)">غالباً ترحيل لحساب مجمع (مش بيتحسب)</b>' : '')) + (p.note ? ' · ' + esc(p.note) : '');
     return '<li><div class="pi"><b>' + fmt(p.amount) + ' جنيه</b><small>' + sub + '</small></div>' +
       (c.phone ? '<a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.phone, receiptText(c, p))) + '">إيصال</a>' : '') +
+      (isOwner() && p.type !== 'تسوية' ? '<button type="button" class="btn small ghost" data-act="payDisc" data-p="' + esc(p.id) + '">' + (p.type === DISC ? 'مش خصم' : 'خصم') + '</button>' : '') +
       (!isOwner() ? '' : conf ? '<button type="button" class="btn small danger" data-act="delPay" data-p="' + esc(p.id) + '">تأكيد المسح</button>' :
               '<button type="button" class="x" data-act="delPay" data-p="' + esc(p.id) + '" aria-label="امسح الدفعة">×</button>') + '</li>';
   }).join('') + '</ul>';
@@ -1299,7 +1301,7 @@ function renderDetail(c){
       '<div class="field" style="margin:0"><label>المستلم</label><div style="padding:10px 0;font-weight:700">' + esc(S.user ? S.user.name : '') + '</div></div>' +
       '<div class="field" style="margin:0"><label for="pay-method">طريقة الدفع</label><select id="pay-method" data-split="pay-xfer-w">' + METHODS.map(function(m){ return '<option>' + m + '</option>'; }).join('') + '</select></div>' +
       splitField('pay-xfer', 'pay-xfer-w') +
-      '<div class="field" style="margin:0"><label for="pay-type">النوع</label><select id="pay-type"><option>قسط</option>' + (isOwner() ? '<option>تسوية</option>' : '') + '</select></div>' +
+      '<div class="field" style="margin:0"><label for="pay-type">النوع</label><select id="pay-type"><option>قسط</option>' + (isOwner() ? '<option>تسوية</option><option>خصم</option>' : '') + '</select></div>' +
       (k.extras ? '<div class="field" style="margin:0"><label for="pay-extra">منها للإضافات</label><input id="pay-extra" type="number" inputmode="decimal" min="0" step="any" value="0"></div>' : '') +
       '<div class="field wide" style="margin:0"><label for="pay-note">ملاحظة (اختياري)</label><input id="pay-note" type="text"></div></div>' +
       '<button type="button" class="btn primary block" style="margin-bottom:0" data-act="addPay">سجّل الدفعة</button></div>';
@@ -1500,7 +1502,7 @@ function payTimeline(c, k){
   var out = [], paidBefore = 0, K = k.A.length;
   payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function(p){
     var amt = (+p.amount || 0) - (+p.extra || 0);
-    if (p.type === 'تسوية' || p.carry || !k.bg){ paidBefore += amt; return; }
+    if (p.type === 'تسوية' || p.type === DISC || p.carry || !k.bg){ paidBefore += amt; return; }
     var cov = 0; while (cov < K && k.cum[cov + 1] <= paidBefore + 0.5) cov++;
     var inst = cov + 1;
     if (inst <= K){
@@ -1627,7 +1629,9 @@ function contractProfit(c, from, to){
   // (the profit inside that balance is counted on the account it moved to, when it's actually collected)
   var info = profitInfo(c), r = { got: 0, coll: 0, est: 0 };
   if (!info) return null;
-  var ratio = info.ratio, estShare = info.prem > 0 ? info.estPart / info.prem : 0, oldShare = oldExtShare(c) * estRatio();
+  var disc = 0; payList(c).forEach(function(p){ if (p.type === DISC) disc += (+p.amount || 0) - (+p.extra || 0); });
+  var tot0 = +c.total || 0, ratio = disc > 0 && tot0 - disc > 0 ? (info.prem - disc) / (tot0 - disc) : info.ratio;
+  var estShare = info.prem > 0 ? info.estPart / info.prem : 0, oldShare = oldExtShare(c) * estRatio();
   var base = (+c.total || 0) - info.prem, cumColl = 0, cumProfit = 0;
   payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function(p){
     if (!realPay(p)) return;
@@ -2363,11 +2367,17 @@ $('main').addEventListener('click', function(e){
     if (type === 'تسوية' && S.confirm !== 'settle'){ S.confirm = 'settle'; btn.textContent = 'تأكيد: التسوية بتقفل العقد'; return; }
     var ex = $('pay-extra') ? (parseFloat($('pay-extra').value) || 0) : 0;
     var sp = readSplit($('pay-method').value, amt, 'pay-xfer'); if (!sp.ok) return;
-    var p = { id: uid(), n: c.n, date: date, amount: round2(amt), extra: ex, method: $('pay-method').value, type: type === 'تسوية' ? 'تسوية' : '',
+    if (type === DISC && !isOwner()) return;
+    var p = { id: uid(), n: c.n, date: date, amount: round2(amt), extra: ex, method: type === DISC ? '' : $('pay-method').value, type: type === 'تسوية' || type === DISC ? type : '',
               by: S.user.name, byId: S.user.id, note: $('pay-note').value.trim() };
-    if (sp.xfer) p.xfer = sp.xfer;
+    if (sp.xfer && type !== DISC) p.xfer = sp.xfer;
     S.pays.push(p); rebuildPayMap(); S.justPaid = p.id; S.confirm = null; savePay(p); renderAll();
     toast(calc(c).rem <= 0 ? 'اتسجلت. العميل خلّص كل الأقساط' : 'اتسجلت الدفعة');
+  } else if (act === 'payDisc'){
+    if (!isOwner()) return;
+    var dp = payList(c).filter(function(x){ return x.id === btn.dataset.p; })[0]; if (!dp) return;
+    if (dp.type === DISC){ dp.type = ''; } else { dp.type = DISC; delete dp.xfer; }
+    savePay(dp); renderAll(); toast(dp.type === DISC ? 'اتعلّمت خصم' : 'رجعت دفعة عادية');
   } else if (act === 'delPay'){
     if (!isOwner()) return;
     var pid = btn.dataset.p;
