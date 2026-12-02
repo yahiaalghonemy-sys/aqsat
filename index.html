@@ -1943,7 +1943,8 @@ function partnerAccount(id){
     rows.push(m);
   });
   rows.sort(function(a, b){ return a.date < b.date ? 1 : a.date > b.date ? -1 : 0; });
-  return { took: round2(took), back: round2(back), bal: round2(took - back), rows: rows };
+  var pt = partnerById(id), open = pt ? +pt.open || 0 : 0;  // what was already on the partner before the app (not money moving now)
+  return { took: round2(took), back: round2(back), open: round2(open), bal: round2(open + took - back), rows: rows };
 }
 // zakat money other people hand to the owner to distribute for them: a debt on the shop until it is all paid out, never part of the profit
 var TRUST_KINDS = [['tin', 'زكاة أمانة داخلة', 'in'], ['tout', 'صرف من زكاة أمانة', 'out']];
@@ -2073,7 +2074,10 @@ function renderSafe(){
     pl.forEach(function(x){
       var pa = partnerAccount(x.id), ck = 'delPartner:' + x.id;
       h += '<div class="card"><div class="c-top"><h2 style="margin:0">' + esc(x.name) + '</h2><b style="color:' + (pa.bal > 0 ? 'var(--bad)' : 'var(--good)') + '">' + (pa.bal >= 0 ? 'عليه ' + fmt(pa.bal) : 'ليه ' + fmt(-pa.bal)) + '</b></div>' +
-        row('سحب', pa.took) + row('رجّع / حط', pa.back) +
+        row('رصيد سابق (قبل التطبيق)', pa.open) + row('سحب', pa.took) + row('رجّع / حط', pa.back) +
+        '<div class="two" style="align-items:end;margin:8px 0"><div class="field" style="margin:0"><label for="po-' + esc(x.id) + '">الرصيد السابق: اللي عليه لحد ' + (x.openDate ? fmtISO(x.openDate) : 'النهارده') + '</label>' +
+        '<input id="po-' + esc(x.id) + '" type="number" inputmode="decimal" step="any" placeholder="0" value="' + (x.open ? esc(x.open) : '') + '"></div>' +
+        '<button type="button" class="btn small block" style="margin:0" data-act="partOpen" data-p="' + esc(x.id) + '">حفظ</button></div>' +
         (pa.rows.length ? '<details><summary>الحركات (' + pa.rows.length + ')</summary><ul class="pay-list">' + pa.rows.map(function(m){
           var sign = m.kind === 'pw' ? '− ' : m.kind === 'pd' ? '+ ' : '⇄ ';
           var where = m.kind === 'sw' ? 'تسييل · ' + accName(m.from) + ' ← ' + accName(m.to) : (m.kind === 'pw' ? 'سحب من ' + accName(m.from) : 'دخل ' + accName(m.to));
@@ -2355,6 +2359,15 @@ $('main').addEventListener('click', function(e){
     var pn = $('pt-name').value.trim(); if (!pn){ toast('اكتب اسم الشريك'); return; }
     if (partners().some(function(x){ return normName(x.name) === normName(pn); })){ toast('الاسم ده موجود'); return; }
     S.set.partners = partners().concat([{ id: uid(), name: pn }]); saveSettings(); renderAll(); toast('اتضاف ' + pn); return;
+  }
+  if (act === 'partOpen'){
+    if (!isOwner()) return;
+    var pv = parseFloat(($('po-' + btn.dataset.p) || {}).value);
+    S.set.partners = partners().map(function(x){
+      if (x.id !== btn.dataset.p) return x;
+      var y = clone(x); if (isNaN(pv) || !pv){ delete y.open; delete y.openDate; } else { y.open = round2(pv); y.openDate = iso(today0()); } return y;
+    });
+    saveSettings(); renderAll(); toast('اتحفظ الرصيد السابق'); return;
   }
   if (act === 'delPartner'){
     if (!isOwner()) return;
