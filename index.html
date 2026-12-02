@@ -331,13 +331,14 @@ function mergeSugHtml(){
   var sg = mergeSuggestions(); if (!sg.length) return '';
   var ex = sg.filter(function(x){ return x.exact; }).length;
   return '<details style="margin:8px 0"><summary>حسابات مجمعة ليها حسابات قديمة ممكن تتربط (' + sg.length + (ex ? ' · ' + ex + ' مطابقين بالظبط' : '') + ')</summary>' +
-    '<p class="sub">«مطابق» = مجموع دفعات القفل في الحسابات القديمة = إجمالي الحساب المجمع بالظبط. الباقي راجعه قبل الربط: ممكن يكون حساب قديم ملوش علاقة اتقفل في نفس الوقت.</p><ul class="pay-list">' +
+    '<p class="sub">«مطابق» = مجموع دفعات القفل في الحسابات القديمة = إجمالي الحساب المجمع بالظبط. الباقي راجعه قبل الربط: ممكن يكون حساب قديم ملوش علاقة اتقفل في نفس الوقت.</p>' +
+    (ex ? '<button type="button" class="btn block" data-act="linkExact">اربط كل المطابقين (' + ex + ')</button>' : '') + '<ul class="pay-list">' +
     sg.slice(0, 40).map(function(x){
       return '<li><div class="pi"><b>' + esc(x.c.name) + ' · #' + x.c.n + (x.exact ? ' <span style="color:var(--good)">✓ مطابق</span>' : '') + '</b><small>إجماليه ' + fmt(x.c.total) + ' · ' +
         x.cands.map(function(y){ return '#' + y.x.n + ' (' + fmt(y.cp.amount) + ')'; }).join(' + ') + ' = ' + fmt(x.sum) + '</small></div>' +
         (x.exact ? '<button type="button" class="btn small" data-act="linkAllN" data-n="' + x.c.n + '">ربط</button>' : '') +
         '<button type="button" class="btn small ghost" data-act="open" data-id="' + x.c.n + '">فتح</button></li>';
-    }).join('') + '</ul>' + (sg.length > 40 ? '<p class="sub">وكمان ' + (sg.length - 40) + '... هيظهروا لما تخلّص اللي فوق.</p>' : '') + (ex ? '<button type="button" class="btn small" data-act="linkExact">اربط كل المطابقين (' + ex + ')</button>' : '') + '</details>';
+    }).join('') + '</ul>' + (sg.length > 40 ? '<p class="sub">وكمان ' + (sg.length - 40) + '... هيظهروا لما تخلّص اللي فوق.</p>' : '') + '</details>';
 }
 function closingPay(src, merged){
   // the old contract's payment that closed it into the merged account: nearest to the merge (sale) date, within 31 days
