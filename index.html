@@ -1279,12 +1279,16 @@ var SPLIT = 'كاش + تحويل';
 var METHODS = ['كاش', 'فودافون كاش', 'إنستاباي', SPLIT];
 function cashOf(x){ if (x.carry || x.type === DISC) return 0; var a = +x.amount || 0; if (!x.method || x.method === 'كاش') return a; if (x.method === SPLIT) return round2(a - (+x.xfer || 0)); return 0; }
 function xferOf(x){ if (x.carry || x.type === DISC) return 0; return round2((+x.amount || 0) - cashOf(x)); }
-function splitField(id, wrap){ return '<div class="field" id="' + wrap + '" style="margin:0" hidden><label for="' + id + '">منها تحويل (فودافون كاش / إنستاباي)</label><input id="' + id + '" type="number" inputmode="decimal" min="0" step="any"></div>'; }
+function splitField(id, wrap){
+  return '<div class="field" id="' + wrap + '" style="margin:0" hidden><label for="' + id + '">منها تحويل</label><div style="display:flex;gap:6px">' +
+    '<input id="' + id + '" type="number" inputmode="decimal" min="0" step="any" style="flex:1;min-width:0">' +
+    '<select id="' + id + '-to" aria-label="على" style="width:auto"><option value="voda">فودافون كاش</option><option value="insta">إنستاباي</option></select></div></div>';
+}
 function readSplit(method, amount, id){
   if (method !== SPLIT) return { ok: true, xfer: 0 };
   var xv = parseFloat(($(id) || {}).value);
   if (!(xv > 0) || xv >= amount){ toast('اكتب الجزء اللي اتحول (أقل من المبلغ كله)'); return { ok: false }; }
-  return { ok: true, xfer: round2(xv) };
+  return { ok: true, xfer: round2(xv), xferTo: ($(id + '-to') || {}).value || 'voda' };
 }
 function newDraft(c){
   if (c) return { editId: c.n, name: c.name, phone: c.phone || '', nid: c.nid || '', device: c.device || '', cash: String(c.cash || ''), down: String(c.down || 0),
@@ -1915,10 +1919,15 @@ function earlyHtml(c, k){
 }
 
 /* ---------- the safe (cash), the transfers wallet (Vodafone Cash / InstaPay on the owner's phone) and suppliers ---------- */
-var ACCT = { safe: 'الخزنة', xfer: 'التحويلات' };
+var ACCT = { safe: 'الخزنة (كاش)', voda: 'فودافون كاش', insta: 'إنستاباي' };
+var ACCTS = ['safe', 'voda', 'insta'];
+function normAcct(a){ return a === 'xfer' ? 'voda' : a; }  // before the two wallets were split, transfers were one account: count it as Vodafone Cash
+function accName(a){ return ACCT[normAcct(a)] || ''; }
+function walletOf(x){ if (x.method === 'فودافون كاش') return 'voda'; if (x.method === 'إنستاباي') return 'insta'; return x.xferTo || 'voda'; }
+function acctSel(id, label){ return '<div class="field" style="margin:0"><label for="' + id + '">' + label + '</label><select id="' + id + '">' + ACCTS.map(function(a){ return '<option value="' + a + '">' + ACCT[a] + '</option>'; }).join('') + '</select></div>'; }
 var MOVE_KINDS = [
   ['pw', 'سحب لشريك (على حسابه)', 'out'], ['pd', 'شريك رجّع / حط فلوس', 'in'],
-  ['sw', 'تسييل: كاش قصاد تحويل', 'move'], ['cap', 'رأس مال داخل', 'in'], ['exp', 'مصروف من الخزنة', 'out'], ['zak', 'زكاة', 'out'],
+  ['sw', 'نقل بين الحسابات (تسييل / تحويل داخلي)', 'move'], ['cap', 'رأس مال داخل', 'in'], ['exp', 'مصروف من الخزنة', 'out'], ['zak', 'زكاة', 'out'],
   ['oin', 'فلوس داخلة (أخرى)', 'in'], ['oout', 'فلوس خارجة (أخرى)', 'out']
 ];
 var OLD_KINDS = [['own', 'سحب لصاحب المحل', 'out']];
@@ -1950,27 +1959,27 @@ function trustAccounts(){
     .sort(function(a, b){ return b.left - a.left; });
 }
 function kindOf(k){ var all = MOVE_KINDS.concat(TRUST_KINDS, OLD_KINDS); for (var i = 0; i < all.length; i++) if (all[i][0] === k) return all[i]; return [k, k, 'out']; }
-function acctOpen(a){ var o = (S.set.acctOpen || {})[a] || {}; return { amount: +o.amount || 0, date: o.date || '2000-01-01' }; }
+function acctOpen(a){ var all = S.set.acctOpen || {}, o = all[a] || (a === 'voda' ? all.xfer : null) || {}; return { amount: +o.amount || 0, date: o.date || (all.safe && all.safe.date) || '2000-01-01' }; }
 function acctLedger(a){
   // every movement on one account, oldest first: {date, amt(+/-), label, by}
   var op = acctOpen(a), L = [], since = function(d){ return d && d >= op.date; };
   if (a === 'safe'){
     Object.keys(S.drawers).forEach(function(d){ var dw = S.drawers[d]; var hd = round2((+dw.counted || 0) - (+dw.left || 0)); if (since(d) && hd) L.push({ date: d, amt: hd, label: 'تسليم الدرج', by: dw.by }); });
   } else {
-    S.pays.forEach(function(p){ var x = xferOf(p); if (x && since(p.date)){ var c = findC(p.n); L.push({ date: p.date, amt: x, label: 'قسط · ' + (c ? c.name : '#' + p.n), by: p.by, xid: p.id }); } });
-    S.cash.forEach(function(p){ var x = xferOf(p); if (x && since(p.date)) L.push({ date: p.date, amt: x, label: 'بيع كاش · ' + (p.item || p.type), by: p.by, xid: p.id }); });
+    S.pays.forEach(function(p){ var x = xferOf(p); if (x && walletOf(p) === a && since(p.date)){ var c = findC(p.n); L.push({ date: p.date, amt: x, label: 'قسط · ' + (c ? c.name : '#' + p.n), by: p.by, xid: p.id }); } });
+    S.cash.forEach(function(p){ var x = xferOf(p); if (x && walletOf(p) === a && since(p.date)) L.push({ date: p.date, amt: x, label: 'بيع كاش · ' + (p.item || p.type), by: p.by, xid: p.id }); });
   }
   S.moves.forEach(function(m){
     if (!since(m.date)) return;
     var amt = +m.amount || 0, kd = kindOf(m.kind), lbl = kd[1] + (m.note ? ' · ' + m.note : '');
     if (m.kind === 'sup'){ var sp = supById(m.sup); lbl = 'دفعة لتاجر · ' + (sp ? sp.name : ''); }
     if (m.person) lbl = kd[1] + ' · ' + m.person + (m.note ? ' · ' + m.note : '');
-    if (m.from === a) L.push({ date: m.date, amt: -amt, label: lbl, by: m.by, mid: m.id });
-    if (m.to === a) L.push({ date: m.date, amt: amt, label: lbl, by: m.by, mid: m.id });
+    if (normAcct(m.from) === a) L.push({ date: m.date, amt: -amt, label: lbl + (m.kind === 'sw' ? ' ← ' + accName(m.to) : ''), by: m.by, mid: m.id });
+    if (normAcct(m.to) === a) L.push({ date: m.date, amt: amt, label: lbl + (m.kind === 'sw' ? ' (من ' + accName(m.from) + ')' : ''), by: m.by, mid: m.id });
   });
   S.invs.forEach(function(v){
     if (!since(v.date)) return;
-    var paid = a === 'safe' ? +v.cash || 0 : +v.xfer || 0, sp = supById(v.sup);
+    var paid = a === 'safe' ? +v.cash || 0 : (normAcct(v.xferAcct || 'voda') === a ? +v.xfer || 0 : 0), sp = supById(v.sup);
     if (paid) L.push({ date: v.date, amt: -paid, label: 'فاتورة · ' + (sp ? sp.name : ''), by: v.by, vid: v.id });
   });
   L.sort(function(x, y){ return x.date < y.date ? -1 : x.date > y.date ? 1 : 0; });
@@ -1983,19 +1992,20 @@ function supAccount(id){
   S.invs.forEach(function(v){ if (v.sup !== id) return; bought += +v.amount || 0; var pp = (+v.cash || 0) + (+v.xfer || 0); paid += pp;
     rows.push({ date: v.date, txt: 'فاتورة ' + fmt(v.amount) + (pp ? ' · دفع ' + fmt(pp) : '') + (v.note ? ' · ' + v.note : ''), d: +v.amount - pp, id: v.id, t: 'inv' }); });
   S.moves.forEach(function(m){ if (m.kind !== 'sup' || m.sup !== id) return; paid += +m.amount || 0;
-    rows.push({ date: m.date, txt: 'دفعة ' + fmt(m.amount) + ' من ' + ACCT[m.from] + (m.note ? ' · ' + m.note : ''), d: -(+m.amount || 0), id: m.id, t: 'mv' }); });
+    rows.push({ date: m.date, txt: 'دفعة ' + fmt(m.amount) + ' من ' + accName(m.from) + (m.note ? ' · ' + m.note : ''), d: -(+m.amount || 0), id: m.id, t: 'mv' }); });
   rows.sort(function(x, y){ return x.date < y.date ? 1 : -1; });
   return { bought: round2(bought), paid: round2(paid), owe: round2(bought - paid), rows: rows };
 }
 function moneyPair(prefix){
   return '<div class="field" style="margin:0"><label for="' + prefix + '-cash">من الخزنة (كاش)</label><input id="' + prefix + '-cash" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
-         '<div class="field" style="margin:0"><label for="' + prefix + '-xfer">من التحويلات</label><input id="' + prefix + '-xfer" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>';
+         '<div class="field" style="margin:0"><label for="' + prefix + '-xfer">تحويل</label><div style="display:flex;gap:6px"><input id="' + prefix + '-xfer" type="number" inputmode="decimal" min="0" step="any" placeholder="0" style="flex:1;min-width:0">' +
+         '<select id="' + prefix + '-xacct" aria-label="من" style="width:auto"><option value="voda">فودافون كاش</option><option value="insta">إنستاباي</option></select></div></div>';
 }
 function moveHint(k){
   return {
     pw: 'الفلوس بتطلع من الخزنة (أو التحويلات) وبتتسجل على حساب الشريك. مش مصروف ومش بتقلل الربح.',
     pd: 'الشريك رجّع فلوس كان سحبها أو حط فلوس في المحل. بتدخل الخزنة (أو التحويلات) وبتتخصم من اللي عليه.',
-    sw: 'حد أخد كاش من الخزنة وبعت نفس المبلغ تحويل (أو العكس). اختار الحساب اللي الفلوس طالعة منه، والمبلغ بيدخل التاني. مبيأثرش على حساب حد. لو التحويل لسه ما وصلش، سجّلها «سحب لشريك» ولما يبعت سجّل «شريك رجّع» في التحويلات.'
+    sw: 'فلوس اتنقلت من حساب لحساب: كاش اتسحب من الخزنة واتبعت تحويل، أو العكس، أو تحويل داخلي من فودافون كاش لإنستاباي. مبيأثرش على حساب حد ولا على الربح.'
   }[k] || 'تسليم الدرج بيدخل الخزنة لوحده من تقفيل الدرج، والتحويلات من الأقساط والبيع بتدخل لوحدها.';
 }
 function renderSafe(){
@@ -2005,12 +2015,14 @@ function renderSafe(){
     return '<button type="button" data-act="safeTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
   if (tab === 'safe'){
     if (own){
+      var bv = acctBal('voda'), bi = acctBal('insta');
       h += '<div class="big"><div class="k blue"><span>رصيد الخزنة (كاش)</span><b>' + fmt(acctBal('safe')) + '</b><small>من ' + fmtISO(acctOpen('safe').date === '2000-01-01' ? '' : acctOpen('safe').date) + '</small></div>' +
-        '<div class="k violet"><span>رصيد التحويلات</span><b>' + fmt(acctBal('xfer')) + '</b><small>فودافون كاش + إنستاباي</small></div></div>';
+        '<div class="k violet"><span>التحويلات</span><b>' + fmt(round2(bv + bi)) + '</b><small>فودافون ' + fmt(bv) + ' · إنستا ' + fmt(bi) + '</small></div></div>';
     }
     h += '<div class="card"><h2>تسجيل حركة</h2><div class="pay-form">' +
       '<div class="field" style="margin:0"><label for="mv-kind">النوع</label><select id="mv-kind">' + MOVE_KINDS.map(function(k){ return '<option value="' + k[0] + '">' + k[1] + '</option>'; }).join('') + '</select></div>' +
-      '<div class="field" style="margin:0"><label for="mv-acct">من / في</label><select id="mv-acct"><option value="safe">الخزنة (كاش)</option><option value="xfer">التحويلات</option></select></div>' +
+      acctSel('mv-acct', 'من / في') +
+      '<div id="mv-to-wrap" hidden>' + acctSel('mv-to', 'إلى') + '</div>' +
       '<div class="field" style="margin:0"><label for="mv-amt">المبلغ</label><input id="mv-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
       '<div class="field" style="margin:0"><label for="mv-date">التاريخ</label><input id="mv-date" type="date" value="' + iso(today0()) + '"></div>' +
       '<div class="field wide" id="mv-pw-wrap" style="margin:0"><label for="mv-pid">الشريك</label><select id="mv-pid"><option value="">' + (partners().length ? '— اختار —' : 'لسه مفيش شركاء، صاحب المحل يضيفهم من تبويب «الشركاء»') + '</option>' +
@@ -2018,7 +2030,7 @@ function renderSafe(){
       '<div class="field wide" style="margin:0"><label for="mv-note">ملاحظة</label><input id="mv-note" type="text"></div></div>' +
       '<p class="sub" id="mv-hint" style="margin:0 0 8px">' + moveHint('pw') + '</p>' +
       '<button type="button" class="btn primary block" style="margin-bottom:0" data-act="addMove">تسجيل الحركة</button></div>';
-    ['safe', 'xfer'].forEach(function(a){
+    ACCTS.forEach(function(a){
       var lg = acctLedger(a), list = lg.list.filter(function(x){ return own || (x.mid && S.moves.some(function(m){ return m.id === x.mid && m.byId === S.user.id; })); });
       if (!list.length && !own) return;
       h += '<div class="card"><h2>حركة ' + ACCT[a] + '</h2>' + (own ? '<p class="sub" style="margin-top:0">رصيد البداية ' + fmt(lg.open.amount) + (lg.open.date !== '2000-01-01' ? ' يوم ' + fmtISO(lg.open.date) : '') + '</p>' : '') +
@@ -2028,18 +2040,21 @@ function renderSafe(){
         }).join('') + '</ul>' : '<p class="empty" style="margin:0">مفيش حركة.</p>') + '</div>';
     });
     if (own){
-      var so = acctOpen('safe'), xo = acctOpen('xfer');
+      var so = acctOpen('safe'), vo = acctOpen('voda'), io = acctOpen('insta');
       h += '<div class="card"><details><summary>رصيد البداية (أول مرة بس)</summary><p class="sub">اكتب الفلوس اللي في الخزنة ورصيد التحويلات يوم ما تبدأ تستخدم الخزنة في التطبيق، والتطبيق بيحسب من بعده.</p><div class="pay-form">' +
         '<div class="field" style="margin:0"><label for="op-safe">الخزنة</label><input id="op-safe" type="number" inputmode="decimal" value="' + esc(so.amount || '') + '"></div>' +
-        '<div class="field" style="margin:0"><label for="op-xfer">التحويلات</label><input id="op-xfer" type="number" inputmode="decimal" value="' + esc(xo.amount || '') + '"></div>' +
+        '<div class="field" style="margin:0"><label for="op-voda">فودافون كاش</label><input id="op-voda" type="number" inputmode="decimal" value="' + esc(vo.amount || '') + '"></div>' +
+        '<div class="field" style="margin:0"><label for="op-insta">إنستاباي</label><input id="op-insta" type="number" inputmode="decimal" value="' + esc(io.amount || '') + '"></div>' +
         '<div class="field" style="margin:0"><label for="op-date">من يوم</label><input id="op-date" type="date" value="' + (so.date !== '2000-01-01' ? so.date : iso(today0())) + '"></div></div>' +
         '<button type="button" class="btn block" style="margin-bottom:0" data-act="saveOpen">حفظ رصيد البداية</button></details></div>';
     }
   }
   if (tab === 'xrev' && own){
-    var d = S.xday || iso(today0()), chk = (S.xchecks[d] || {}).ids || [], lg2 = acctLedger('xfer');
+    var d = S.xday || iso(today0()), chk = (S.xchecks[d] || {}).ids || [], w = S.xwal || 'voda', lg2 = acctLedger(w);
     var ins = lg2.list.filter(function(x){ return x.xid && x.date === d; }), sum = 0; ins.forEach(function(x){ sum += x.amt; });
-    var ok = ins.filter(function(x){ return chk.indexOf(x.xid) >= 0; }).length, bal = acctBal('xfer', d), actual = (S.xchecks[d] || {}).actual;
+    var ok = ins.filter(function(x){ return chk.indexOf(x.xid) >= 0; }).length, bal = acctBal(w, d), act0 = (S.xchecks[d] || {}).actual;
+    var actual = act0 !== null && typeof act0 === 'object' ? act0[w] : (w === 'voda' ? act0 : undefined);
+    h += '<div class="filters">' + ['voda', 'insta'].map(function(x){ return '<button type="button" data-act="xwal" data-f="' + x + '" aria-pressed="' + (w === x) + '">' + ACCT[x] + '</button>'; }).join('') + '</div>';
     h += '<div class="card"><div class="field" style="margin:0"><label for="xday">اليوم</label><input id="xday" data-s="xday" type="date" value="' + esc(d) + '"></div></div>';
     h += '<div class="tiles"><div class="tile"><span>تحويلات اليوم</span><b>' + fmt(sum) + '</b></div><div class="tile"><span>اتراجع</span><b>' + ok + ' من ' + ins.length + '</b></div><div class="tile"><span>الرصيد المفروض</span><b>' + fmt(bal) + '</b></div></div>';
     h += '<div class="card"><h2>التحويلات اللي دخلت</h2><p class="sub" style="margin-top:0">علّم على كل تحويل لقيته فعلاً على الموبايل.</p>' + (ins.length ? '<ul class="pay-list">' + ins.map(function(x){
@@ -2047,7 +2062,7 @@ function renderSafe(){
       return '<li><label style="display:flex;gap:10px;align-items:center;flex:1"><input type="checkbox" data-s="xchk" data-id="' + esc(x.xid) + '"' + (on ? ' checked' : '') + '><div class="pi"><b>' + fmt(x.amt) + ' جنيه</b><small>' + esc(x.label) + (x.by ? ' · ' + esc(x.by) : '') + '</small></div></label></li>';
     }).join('') + '</ul>' : '<p class="empty" style="margin:0">مفيش تحويلات في اليوم ده.</p>') + '</div>';
     h += '<div class="card"><h2>مطابقة الرصيد</h2>' + row('الرصيد المفروض آخر اليوم', bal) +
-      '<div class="field" style="margin-top:8px"><label for="x-actual">الرصيد الحقيقي على الموبايل</label><input id="x-actual" data-s="xactual" type="number" inputmode="decimal" value="' + (actual !== undefined ? esc(actual) : '') + '"></div>' +
+      '<div class="field" style="margin-top:8px"><label for="x-actual">رصيد ' + ACCT[w] + ' الحقيقي على الموبايل</label><input id="x-actual" data-s="xactual" type="number" inputmode="decimal" value="' + (actual !== undefined ? esc(actual) : '') + '"></div>' +
       (actual !== undefined ? '<div class="rep-row"><span>' + (actual - bal < 0 ? 'ناقص' : actual - bal > 0 ? 'زيادة' : 'مظبوط') + '</span><b style="color:' + (Math.abs(actual - bal) < 1 ? 'var(--good)' : 'var(--bad)') + '">' + fmt(Math.abs(round2(actual - bal))) + '</b></div>' : '') + '</div>';
   }
   if (tab === 'part' && own){
@@ -2061,7 +2076,7 @@ function renderSafe(){
         row('سحب', pa.took) + row('رجّع / حط', pa.back) +
         (pa.rows.length ? '<details><summary>الحركات (' + pa.rows.length + ')</summary><ul class="pay-list">' + pa.rows.map(function(m){
           var sign = m.kind === 'pw' ? '− ' : m.kind === 'pd' ? '+ ' : '⇄ ';
-          var where = m.kind === 'sw' ? 'تسييل · ' + ACCT[m.from] + ' ← ' + ACCT[m.to] : (m.kind === 'pw' ? 'سحب من ' + ACCT[m.from] : 'دخل ' + ACCT[m.to]);
+          var where = m.kind === 'sw' ? 'تسييل · ' + accName(m.from) + ' ← ' + accName(m.to) : (m.kind === 'pw' ? 'سحب من ' + accName(m.from) : 'دخل ' + accName(m.to));
           return '<li><div class="pi"><b>' + sign + fmt(m.amount) + '</b><small>' + where + ' · ' + fmtISO(m.date) + (m.note ? ' · ' + esc(m.note) : '') + (m.by ? ' · ' + esc(m.by) : '') + '</small></div>' + delBtn('delMove', m.id) + '</li>';
         }).join('') + '</ul></details>' : '<p class="empty" style="margin:8px 0 0">لسه مفيش حركة.</p>') +
         (!pa.rows.length ? '<button type="button" class="btn small danger" style="margin:8px 0 0" data-act="delPartner" data-p="' + esc(x.id) + '">' + (S.confirm === ck ? 'تأكيد الحذف؟' : 'حذف الشريك') + '</button>' : '') + '</div>';
@@ -2081,7 +2096,7 @@ function renderSafe(){
       '<div class="field" style="margin:0"><label for="tr-kind">العملية</label><select id="tr-kind"><option value="tin">استلام زكاة من شخص</option><option value="tout">صرف من زكاته</option></select></div>' +
       '<div class="field" style="margin:0"><label for="tr-person">اسم الشخص</label><input id="tr-person" type="text" list="trust-names"></div>' +
       '<div class="field" style="margin:0"><label for="tr-amt">المبلغ</label><input id="tr-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
-      '<div class="field" style="margin:0"><label for="tr-acct">في / من</label><select id="tr-acct"><option value="safe">الخزنة (كاش)</option><option value="xfer">التحويلات</option></select></div>' +
+      acctSel('tr-acct', 'في / من') +
       '<div class="field" style="margin:0"><label for="tr-date">التاريخ</label><input id="tr-date" type="date" value="' + iso(today0()) + '"></div>' +
       '<div class="field" style="margin:0"><label for="tr-note">ملاحظة (اتصرفت لمين مثلاً)</label><input id="tr-note" type="text"></div></div>' +
       '<button type="button" class="btn primary block" style="margin-bottom:0" data-act="addTrust">تسجيل</button></div>';
@@ -2089,7 +2104,7 @@ function renderSafe(){
       return '<div class="card"><div class="c-top"><h2 style="margin:0">' + esc(r.name) + '</h2><b style="color:' + (r.left > 0.5 ? 'var(--bad)' : 'var(--good)') + '">' + (r.left > 0.5 ? 'باقي ' + fmt(r.left) : 'اتطلعت كلها') + '</b></div>' +
         row('استلمنا', r.got) + row('اتصرف', r.out) +
         '<details><summary>الحركات (' + r.rows.length + ')</summary><ul class="pay-list">' + r.rows.map(function(m){
-          return '<li><div class="pi"><b>' + (m.kind === 'tin' ? '+ ' : '− ') + fmt(m.amount) + '</b><small>' + (m.kind === 'tin' ? 'استلام' : 'صرف') + ' · ' + ACCT[m.kind === 'tin' ? m.to : m.from] + ' · ' + fmtISO(m.date) + (m.note ? ' · ' + esc(m.note) : '') + '</small></div>' + delBtn('delMove', m.id) + '</li>';
+          return '<li><div class="pi"><b>' + (m.kind === 'tin' ? '+ ' : '− ') + fmt(m.amount) + '</b><small>' + (m.kind === 'tin' ? 'استلام' : 'صرف') + ' · ' + accName(m.kind === 'tin' ? m.to : m.from) + ' · ' + fmtISO(m.date) + (m.note ? ' · ' + esc(m.note) : '') + '</small></div>' + delBtn('delMove', m.id) + '</li>';
         }).join('') + '</ul></details></div>';
     }).join('') : '<p class="empty">لسه مفيش.</p>';
   }
@@ -2305,7 +2320,7 @@ $('main').addEventListener('click', function(e){
     var csp = readSplit($('cs-method').value, ca, 'cs-xfer'); if (!csp.ok) return;
     var cx = { id: uid(), date: S.bday, type: $('cs-type').value, item: $('cs-item').value.trim(), amount: round2(ca),
                method: $('cs-method').value, note: $('cs-note').value.trim(), by: S.user.name, byId: S.user.id };
-    if (csp.xfer) cx.xfer = csp.xfer;
+    if (csp.xfer){ cx.xfer = csp.xfer; cx.xferTo = csp.xferTo; }
     S.cash.push(cx); FB.setDoc('cashSales/' + cx.id, cx).catch(fail('مقدرتش أحفظ البيعة! اتأكد من النت.')); renderAll(); toast('اتسجلت البيعة'); return;
   }
   if (act === 'addExp'){
@@ -2352,10 +2367,12 @@ $('main').addEventListener('click', function(e){
     var mk = $('mv-kind').value, ma = numIn('mv-amt'), md = $('mv-date').value, acc = $('mv-acct').value, kd = kindOf(mk);
     if (!ma || !md){ toast('اكتب المبلغ والتاريخ'); return; }
     var pid = ($('mv-pid') || {}).value || '', ptn = pid && partnerById(pid);
+    if (kd[2] === 'move' && $('mv-to').value === acc){ toast('اختار حسابين مختلفين'); return; }
     if ((mk === 'pw' || mk === 'pd') && !ptn){ toast('اختار الشريك'); return; }
     var mv = { id: uid(), date: md, kind: mk, amount: ma, note: $('mv-note').value.trim(), by: S.user.name, byId: S.user.id };
     if (ptn && PARTNER_KINDS[mk]){ mv.pid = pid; mv.person = ptn.name; }
-    if (kd[2] === 'in') mv.to = acc; else if (kd[2] === 'out') mv.from = acc; else { mv.from = acc; mv.to = acc === 'safe' ? 'xfer' : 'safe'; }
+    if (kd[2] === 'in') mv.to = acc; else if (kd[2] === 'out') mv.from = acc;
+    else { mv.from = acc; mv.to = $('mv-to').value; if (mv.to === acc){ toast('اختار حسابين مختلفين'); return; } }
     S.moves.push(mv); FB.setDoc('safeMoves/' + mv.id, mv).catch(fail('مقدرتش أحفظ الحركة! اتأكد من النت.')); renderAll(); toast('اتسجلت الحركة'); return;
   }
   if (act === 'delMove' || act === 'delInv'){
@@ -2366,10 +2383,12 @@ $('main').addEventListener('click', function(e){
     else { S.invs = S.invs.filter(function(x){ return x.id !== btn.dataset.p; }); FB.delDoc('invoices/' + btn.dataset.p).catch(fail('مقدرتش أمسح.')); }
     S.confirm = null; renderAll(); toast('اتمسح'); return;
   }
+  if (act === 'xwal'){ S.xwal = btn.dataset.f; renderAll(); return; }
   if (act === 'saveOpen'){
     if (!isOwner()) return;
     var od = $('op-date').value; if (!od){ toast('اختار اليوم'); return; }
-    S.set.acctOpen = { safe: { amount: round2(parseFloat($('op-safe').value) || 0), date: od }, xfer: { amount: round2(parseFloat($('op-xfer').value) || 0), date: od } };
+    S.set.acctOpen = { safe: { amount: round2(parseFloat($('op-safe').value) || 0), date: od }, voda: { amount: round2(parseFloat($('op-voda').value) || 0), date: od },
+                       insta: { amount: round2(parseFloat($('op-insta').value) || 0), date: od } };
     saveSettings(); renderAll(); toast('اتحفظ رصيد البداية'); return;
   }
   if (act === 'addTrust'){
@@ -2394,14 +2413,14 @@ $('main').addEventListener('click', function(e){
     var ia = numIn('inv-amt'), ic = numIn('inv-cash'), ix = numIn('inv-xfer'), idt = $('inv-date').value;
     if (!ia || !idt){ toast('اكتب مبلغ الفاتورة والتاريخ'); return; }
     if (ic + ix > ia + 0.5){ toast('المدفوع أكبر من الفاتورة'); return; }
-    var iv = { id: uid(), sup: S.supId, date: idt, amount: ia, cash: ic, xfer: ix, note: $('inv-note').value.trim(), by: S.user.name, byId: S.user.id };
+    var iv = { id: uid(), sup: S.supId, date: idt, amount: ia, cash: ic, xfer: ix, xferAcct: ($('inv-xacct') || {}).value || 'voda', note: $('inv-note').value.trim(), by: S.user.name, byId: S.user.id };
     S.invs.push(iv); FB.setDoc('invoices/' + iv.id, iv).catch(fail('مقدرتش أحفظ الفاتورة! اتأكد من النت.')); renderAll();
     toast('اتسجلت الفاتورة' + (ia - ic - ix > 0.5 ? ' · مؤجل ' + fmt(round2(ia - ic - ix)) : '')); return;
   }
   if (act === 'paySup'){
     var pc = numIn('sp-cash'), pxf = numIn('sp-xfer'), pdt = $('sp-date').value, nt = $('sp-note').value.trim();
     if (!(pc + pxf) || !pdt){ toast('اكتب المبلغ والتاريخ'); return; }
-    [['safe', pc], ['xfer', pxf]].forEach(function(z){
+    [['safe', pc], [($('sp-xacct') || {}).value || 'voda', pxf]].forEach(function(z){
       if (!z[1]) return;
       var m2 = { id: uid(), date: pdt, kind: 'sup', sup: S.supId, from: z[0], amount: z[1], note: nt, by: S.user.name, byId: S.user.id };
       S.moves.push(m2); FB.setDoc('safeMoves/' + m2.id, m2).catch(fail('مقدرتش أحفظ الدفعة! اتأكد من النت.'));
@@ -2455,7 +2474,7 @@ $('main').addEventListener('click', function(e){
     if (type === DISC && !isOwner()) return;
     var p = { id: uid(), n: c.n, date: date, amount: round2(amt), extra: ex, method: type === DISC ? '' : $('pay-method').value, type: type === 'تسوية' || type === DISC ? type : '',
               by: S.user.name, byId: S.user.id, note: $('pay-note').value.trim() };
-    if (sp.xfer && type !== DISC) p.xfer = sp.xfer;
+    if (sp.xfer && type !== DISC){ p.xfer = sp.xfer; p.xferTo = sp.xferTo; }
     S.pays.push(p); rebuildPayMap(); S.justPaid = p.id; S.confirm = null; savePay(p); renderAll();
     toast(calc(c).rem <= 0 ? 'اتسجلت. العميل خلّص كل الأقساط' : 'اتسجلت الدفعة');
   } else if (act === 'payDisc'){
@@ -2602,6 +2621,7 @@ $('main').addEventListener('change', function(e){
   }
   if (t.id === 'mv-kind'){
     var pw = $('mv-pw-wrap'); if (pw) pw.hidden = !PARTNER_KINDS[t.value];
+    var tw = $('mv-to-wrap'); if (tw){ tw.hidden = t.value !== 'sw'; if (t.value === 'sw' && $('mv-to').value === $('mv-acct').value) $('mv-to').value = $('mv-acct').value === 'safe' ? 'voda' : 'safe'; }
     var lb = pw && pw.querySelector('label'); if (lb) lb.textContent = t.value === 'sw' ? 'مين (لو شريك، اختياري)' : 'الشريك';
     var hn = $('mv-hint'); if (hn) hn.textContent = moveHint(t.value); return;
   }
@@ -2629,7 +2649,11 @@ $('main').addEventListener('change', function(e){
     if (!isOwner()) return;
     var xd = S.xday || iso(today0()), doc = clone(S.xchecks[xd] || { ids: [] }); doc.ids = doc.ids || [];
     if (s === 'xchk'){ var xi = doc.ids.indexOf(t.dataset.id); if (t.checked && xi < 0) doc.ids.push(t.dataset.id); if (!t.checked && xi >= 0) doc.ids.splice(xi, 1); }
-    else { if (t.value === '') delete doc.actual; else doc.actual = round2(parseFloat(t.value) || 0); }
+    else {
+      var wl = S.xwal || 'voda', a0 = doc.actual, ao = a0 !== null && typeof a0 === 'object' ? clone(a0) : (a0 !== undefined ? { voda: a0 } : {});
+      if (t.value === '') delete ao[wl]; else ao[wl] = round2(parseFloat(t.value) || 0);
+      doc.actual = ao;
+    }
     S.xchecks[xd] = doc; FB.setDoc('xferChecks/' + xd, doc).catch(fail('مقدرتش أحفظ المراجعة.')); renderAll();
   }
   else if (s === 'prFrom' || s === 'prTo'){ if (t.value){ S[s] = t.value; renderAll(); } }
