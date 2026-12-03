@@ -7,37 +7,41 @@
 <title>نظام الأقساط</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Reem+Kufi:wght@500;600;700&display=swap" rel="stylesheet">
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="config.js"></script>
 <style>
-/* Layout idea: one-column phone tool for a shop counter. Customer list with status first, customer file with a payment box and a QR card. */
+/* Design idea: the shop's carbon receipt booklet. Customers are tear-off receipt slips on a grey counter,
+   amounts are written in ballpoint blue, statuses are rubber stamps. Navigation sits under the thumb. */
 :root{
-  --ink:#16202e;
-  --muted:#5b6678;
-  --paper:#eef1f6;
-  --card:#ffffff;
-  --line:#d8dee9;
-  --wash:#e2e8f3;
-  --accent:#0b63ce;
+  --ink:#172554;        /* ballpoint navy */
+  --muted:#5d6782;
+  --paper:#e6ebf0;      /* the counter */
+  --card:#ffffff;       /* the receipt slip */
+  --line:#d3dae4;
+  --wash:#eef2f7;
+  --accent:#2546c8;     /* blue pen */
+  --accent-soft:#e3e9fb;
   --accent-ink:#ffffff;
-  --signal:#e2a21a;
-  --warn-ink:#8a5b00;
-  --bad:#b4372b;
-  --good:#1f7a45;
-  --f:"Tajawal","Segoe UI",Tahoma,system-ui,sans-serif;
+  --signal:#d99a12;
+  --warn-ink:#8c5d00;
+  --bad:#c2272d;        /* red stamp ink */
+  --good:#17784a;
+  --insta:#5b3fb3;
+  --f:"IBM Plex Sans Arabic","Segoe UI",Tahoma,system-ui,sans-serif;
+  --fd:"Reem Kufi","IBM Plex Sans Arabic",system-ui,sans-serif;
   color-scheme:light;
 }
 @media (prefers-color-scheme: dark){
   :root:not([data-theme="light"]){
-    --ink:#e7edf8;--muted:#9fabc2;--paper:#0e1522;--card:#161f31;--line:#27334b;--wash:#1e2940;
-    --accent:#6ea8ff;--accent-ink:#071327;--signal:#f2b84a;--warn-ink:#f2b84a;--bad:#ff8a7a;--good:#5fd08a;
+    --ink:#e6ecf8;--muted:#9aa6c0;--paper:#0d1424;--card:#172036;--line:#2a3652;--wash:#1d2840;
+    --accent:#8ea8ff;--accent-soft:#24315a;--accent-ink:#0b1430;--signal:#f0b53f;--warn-ink:#f0b53f;--bad:#ff7d78;--good:#5fd08a;--insta:#b9a3ff;
     color-scheme:dark;
   }
 }
 :root[data-theme="dark"]{
-  --ink:#e7edf8;--muted:#9fabc2;--paper:#0e1522;--card:#161f31;--line:#27334b;--wash:#1e2940;
-  --accent:#6ea8ff;--accent-ink:#071327;--signal:#f2b84a;--warn-ink:#f2b84a;--bad:#ff8a7a;--good:#5fd08a;
+  --ink:#e6ecf8;--muted:#9aa6c0;--paper:#0d1424;--card:#172036;--line:#2a3652;--wash:#1d2840;
+  --accent:#8ea8ff;--accent-soft:#24315a;--accent-ink:#0b1430;--signal:#f0b53f;--warn-ink:#f0b53f;--bad:#ff7d78;--good:#5fd08a;--insta:#b9a3ff;
   color-scheme:dark;
 }
 *{box-sizing:border-box}
@@ -187,6 +191,97 @@ details[open]>summary::after{content:"︿"}
 .cols .pair i{width:42%;border-radius:4px 4px 0 0;display:block}
 .rep-row{display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line)}
 .rep-row:last-child{border-bottom:0}
+
+/* ===== receipt-booklet layer ===== */
+body{font-size:15.5px;line-height:1.6}
+.app{padding:14px 14px 118px}
+h1{font-family:var(--fd);font-weight:700;font-size:1.65rem;letter-spacing:0;line-height:1.3}
+h2{font-family:var(--fd);font-weight:600;font-size:1.15rem}
+details>summary{font-family:var(--fd);font-weight:600}
+.top{margin-bottom:12px}
+.back{border-radius:999px;padding:7px 14px;font-size:.9rem;background:transparent}
+#who{max-width:46%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* slips: square-ish paper, one hairline, no floating shadows */
+.card{border:0;border-radius:6px;box-shadow:0 0 0 1px var(--line);padding:16px}
+textarea,input,select{background:var(--wash);border-color:transparent;border-radius:10px}
+input:focus,select:focus,textarea:focus{border-color:var(--accent);background:var(--card)}
+:focus-visible{outline:3px solid var(--accent);outline-offset:2px}
+.btn{border-radius:10px;font-weight:600}
+.btn.primary{box-shadow:0 2px 0 rgba(23,37,84,.25)}
+.btn.block{margin-bottom:12px}
+
+/* the customer slip */
+.c-card{border-inline-start:0;padding:15px 16px 13px;position:relative;margin-bottom:12px}
+.c-top b{font-size:1.08rem;font-weight:700}
+.c-sub{font-size:.86rem;margin:0 0 10px}
+.c-foot{position:relative;border-top:1.5px dashed var(--line);margin:12px -16px 0;padding:10px 16px 0;font-size:.95rem}
+.c-foot::before,.c-foot::after{content:"";position:absolute;top:-8px;width:14px;height:14px;border-radius:50%;background:var(--paper)}
+.c-foot::before{inset-inline-start:-7px}
+.c-foot::after{inset-inline-end:-7px}
+.c-card.late .c-foot span:first-child{color:var(--bad);font-weight:700}
+.bar{height:6px;background:var(--wash)}
+.bar i{background:var(--accent)}
+.c-card.late .bar i{background:var(--bad)}
+
+/* statuses are rubber stamps */
+.chip{font-family:var(--fd);font-weight:600;font-size:.82rem;border:2px solid currentColor;border-radius:4px;padding:1px 9px;
+  outline:1px solid currentColor;outline-offset:2px;transform:rotate(-6deg);background:transparent;opacity:.9;color:var(--muted);margin:4px 6px}
+.chip.ok{color:var(--good);border-color:currentColor}
+.chip.bad{color:var(--bad);border-color:currentColor;font-weight:700}
+.chip.new{color:var(--warn-ink);border-color:currentColor}
+.chip.now{color:var(--accent);border-color:currentColor}
+.late-box{border:2px solid var(--bad);outline:1px solid var(--bad);outline-offset:3px;border-radius:4px;transform:rotate(-1.2deg);
+  font-family:var(--fd);font-weight:600;font-size:1.12rem;text-align:center;background:color-mix(in srgb,var(--bad) 7%,transparent);margin:16px 6px}
+
+/* counters on the list: one torn strip instead of three boxes */
+.tiles{gap:0;background:var(--card);border-radius:6px;box-shadow:0 0 0 1px var(--line);overflow:hidden}
+.tile{border:0;border-radius:0;background:transparent;padding:12px 12px 10px}
+.tile + .tile{border-inline-start:1.5px dashed var(--line)}
+.tile b{font-family:var(--fd);font-weight:700;font-size:1.45rem;color:var(--accent)}
+.tile.late b{color:var(--bad)}
+.filters button{font-weight:600;background:transparent;border-color:var(--line)}
+.filters button[aria-pressed="true"]{background:var(--ink);border-color:var(--ink);color:var(--card)}
+.res-sum{font-size:.84rem}
+
+/* detail: a written receipt */
+.kv{gap:0 18px}
+.kv > div{padding:9px 0;border-bottom:1px dotted var(--line)}
+.kv div span{font-size:.8rem}
+.kv div b{font-size:1.05rem;font-weight:600}
+.pay-list li{border-bottom:1px dotted var(--line)}
+.rep-row{border-bottom:1px dotted var(--line)}
+.just{background:var(--wash);border-radius:6px}
+
+/* the big figures: flat ink, no gradients */
+.big .k{border-radius:6px;min-height:92px}
+.big .k b{font-family:var(--fd);font-weight:700;font-size:1.6rem}
+.k.blue{background:var(--accent)} .k.red{background:var(--bad)} .k.green{background:var(--good)} .k.violet{background:var(--insta)}
+:root[data-theme="dark"] .big .k,.dark-k .big .k{color:#fff}
+@media (prefers-color-scheme: dark){ :root:not([data-theme="light"]) .k.blue{background:#3653d6} :root:not([data-theme="light"]) .k.red{background:#b3262c} :root:not([data-theme="light"]) .k.violet{background:#5b3fb3} :root:not([data-theme="light"]) .k.green{background:#16744a} }
+
+/* quick sale keys look like keys */
+.qbtn{border:0;border-radius:10px;background:var(--wash);box-shadow:inset 0 -3px 0 var(--line);min-height:68px}
+.qbtn b{font-family:var(--fd);font-weight:600;font-size:1rem}
+.qbtn:active{box-shadow:none;transform:translateY(2px)}
+
+/* people's names stay in the reading face; Kufi is only for page titles, stamps and big figures */
+body[data-v="detail"] h1,body[data-v="edit"] h1,body[data-v="pub"] h1,body[data-v="detail"] .card:first-child h2,body[data-v="pub"] .card:first-child h2{font-family:var(--f);font-weight:700}
+body[data-v="detail"] h1{font-size:1.35rem}
+.late-box{font-family:var(--f);font-weight:700}
+a{color:var(--accent)}
+/* bottom navigation under the thumb */
+.tabs{position:fixed;inset-inline:0;bottom:0;z-index:6;margin:0 auto;max-width:620px;gap:2px;justify-content:space-around;
+  background:var(--card);box-shadow:0 -1px 0 var(--line);padding:6px 6px calc(6px + env(safe-area-inset-bottom));overflow:visible}
+.tabs a{flex:1 1 0;min-width:0;border:0;background:transparent;border-radius:12px;padding:4px 2px 2px;display:flex;flex-direction:column;align-items:center;gap:1px;
+  font-size:.7rem;font-weight:600;color:var(--muted)}
+.tabs a .ic{display:grid;place-items:center;width:46px;height:28px;border-radius:999px}
+.tabs a svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tabs a[aria-current="page"]{background:transparent;color:var(--accent);border:0}
+.tabs a[aria-current="page"] .ic{background:var(--accent-soft)}
+.toast{bottom:86px}
+@media (min-width:700px){ .tabs{border-radius:14px 14px 0 0} }
+@media (prefers-reduced-motion:reduce){ .qbtn:active{transform:none} }
 </style>
 </head>
 <body>
@@ -1176,13 +1271,20 @@ function lateListText(){
     .map(function(r){ return r.c.name + ' (#' + r.c.n + ')' + (r.c.phone ? ' - ' + r.c.phone : '') + ' - متأخر ' + fmt(r.k.late) + ' جنيه' + (r.k.lm ? ' (' + monthsTxt(r.k.lm) + ')' : ''); })
     .join('\n');
 }
+var TAB_IC = {
+  list: '<path d="M8 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M2 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><path d="M16 4.5a3.3 3.3 0 0 1 0 6.3"/><path d="M18 14.3c2.3.8 4 3 4 5.7"/>',
+  day: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/><path d="m9 15.5 2 2 4-4"/>',
+  box: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/><path d="M10 8h4M10 16h4"/>',
+  safe: '<rect x="3" y="3" width="18" height="16" rx="2"/><circle cx="12" cy="11" r="3.5"/><path d="M12 7.5V9M12 13v1.5M6 19v2M18 19v2"/>',
+  rep: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
+  staff: '<rect x="4" y="3" width="16" height="18" rx="2"/><circle cx="12" cy="10" r="3"/><path d="M8 17c.6-1.8 2.2-3 4-3s3.4 1.2 4 3"/>'
+};
 function tabs(cur){
-  return '<nav class="tabs" aria-label="الأقسام"><a href="#list"' + (cur === 'list' ? ' aria-current="page"' : '') + '>العملاء</a>' +
-    '<a href="#day"' + (cur === 'day' ? ' aria-current="page"' : '') + '>تحصيل اليوم</a>' +
-    '<a href="#box"' + (cur === 'box' ? ' aria-current="page"' : '') + '>الدرج</a>' +
-    '<a href="#safe"' + (cur === 'safe' ? ' aria-current="page"' : '') + '>الخزنة</a>' +
-    (isOwner() ? '<a href="#rep"' + (cur === 'rep' ? ' aria-current="page"' : '') + '>التقارير</a>' : '') +
-    (isOwner() ? '<a href="#staff"' + (cur === 'staff' ? ' aria-current="page"' : '') + '>الموظفين</a>' : '') + '</nav>';
+  var t = [['list', 'العملاء', 'العملاء'], ['day', 'اليوم', 'تحصيل اليوم'], ['box', 'الدرج', 'الدرج'], ['safe', 'الخزنة', 'الخزنة']];
+  if (isOwner()) t.push(['rep', 'التقارير', 'التقارير'], ['staff', 'الموظفين', 'الموظفين']);
+  return '<nav class="tabs" aria-label="الأقسام">' + t.map(function(x){
+    return '<a href="#' + x[0] + '"' + (cur === x[0] ? ' aria-current="page"' : '') + ' aria-label="' + x[2] + '"><span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true">' + TAB_IC[x[0]] + '</svg></span>' + x[1] + '</a>';
+  }).join('') + '</nav>';
 }
 function renderGate(){
   if (S.auth === 'nofb') return '<div class="card"><h2>الإعداد ناقص</h2><p class="sub">ملف إعداد Firebase مش متحط. افتح ملف الشرح (setup) واتبع الخطوات.</p></div>';
@@ -2224,6 +2326,7 @@ function renderSafe(){
 function numIn(id){ var v = parseFloat(($(id) || {}).value); return v > 0 ? round2(v) : 0; }
 function renderAll(){
   var main = $('main'), title = $('title'), back = $('back'), who = $('who'), c = null;
+  document.body.dataset.v = S.view || '';
   back.hidden = S.view === 'list' || S.view === 'day' || S.view === 'box' || S.view === 'safe' || S.view === 'rep' || S.view === 'staff' || !S.user;
   who.hidden = !S.user; if (S.user) who.textContent = S.user.name + ' · خروج';
   if (S.view === 'pub'){
