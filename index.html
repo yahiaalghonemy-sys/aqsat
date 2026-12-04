@@ -827,7 +827,7 @@ function receiptHtml(kind, c, p){
   if (kind === 'book') return bookletHtml({ wday: AR_DAYS[r.d.getDay()], dd: r.d.getDate(), dm: r.d.getMonth() + 1, ud: r.due ? r.due.getDate() : '', um: r.due ? r.due.getMonth() + 1 : '',
     name: c.name, cno: 'عقد ' + c.n, amt: fmt(p.amount), words: r.words, desc: r.desc, mon: r.due ? AR_MONTHS[r.due.getMonth()] : '', paid: fmt(r.paidAll), rem: fmt(r.remain), recv: p.by || '' });
   var qr = qrLink(c), rows = [['العميل', c.name], ['رقم العقد', '#' + c.n], c.device ? ['الجهاز', c.device] : null, ['التاريخ', AR_DAYS[r.d.getDay()] + ' ' + fmtISO(p.date)],
-    ['البيان', r.desc + (r.due ? ' (' + AR_MONTHS[r.due.getMonth()] + ')' : '')], ['طريقة الدفع', p.method || 'كاش'], ['إجمالي المدفوع', fmt(r.paidAll) + ' جنيه'], ['المتبقي', fmt(r.remain) + ' جنيه'], ['المستلم', p.by || '']].filter(Boolean);
+    ['البيان', r.desc + (r.due ? ' (' + AR_MONTHS[r.due.getMonth()] + ')' : '')], ['طريقة الدفع', mName(p.method || 'كاش')], ['إجمالي المدفوع', fmt(r.paidAll) + ' جنيه'], ['المتبقي', fmt(r.remain) + ' جنيه'], ['المستلم', p.by || '']].filter(Boolean);
   var body = '<div class="pr-head"><b>' + esc(S.set.shop || '') + '</b><span>إيصال استلام نقدية</span><span>رقم ' + esc(no) + '</span></div>' +
     '<div class="pr-amt"><b>' + fmt(p.amount) + ' جنيه</b><span>' + esc(r.words) + '</span></div>' +
     '<table class="pr-tb">' + rows.map(function(x){ return '<tr><th>' + x[0] + '</th><td>' + esc(String(x[1])) + '</td></tr>'; }).join('') + '</table>';
@@ -1602,7 +1602,7 @@ function empsHtml(){
     var a = empAccount(e, ym), pf = empPerf(e, ym), open = S.empOpen === e.id;
     h += '<div class="card"><div class="c-top"><h2 style="margin:0">' + esc(e.name) + '</h2><b style="color:' + (a.left < 0 ? 'var(--bad)' : 'var(--ink)') + '">' + (a.left >= 0 ? 'باقي له ' + fmt(a.left) : 'صرف زيادة ' + fmt(-a.left)) + '</b></div>' +
       row('المرتب', a.sal) + row('سلف الشهر', a.adv) + row('اتصرف من المرتب', a.paid);
-    if (pf) h += '<div class="just" style="display:block;margin:10px 0"><b style="font-size:.9rem">أداؤه في الشهر</b>' + row('دفعات حصّلها', pf.pays + ' دفعة · ' + fmt(round2(pf.paySum))) + row('بيع كاش سجّله', pf.sales + ' بيعة · ' + fmt(round2(pf.saleSum))) +
+    if (pf) h += '<div class="just" style="display:block;margin:10px 0"><b style="font-size:.9rem">أداؤه في الشهر</b>' + row('دفعات حصّلها', pf.pays + ' دفعة · ' + fmt(round2(pf.paySum))) + row('بيع نقدي سجّله', pf.sales + ' بيعة · ' + fmt(round2(pf.saleSum))) +
       row('أيام سجّل فيها', pf.nDays) + row('فروقات الدرج في أيامه', (pf.plus ? 'زيادة ' + fmt(round2(pf.plus)) : '') + (pf.plus && pf.minus ? ' · ' : '') + (pf.minus ? 'عجز ' + fmt(round2(pf.minus)) : '') || 'مظبوط') + '</div>';
     if (a.rows.length) h += '<details><summary>حركات الشهر (' + a.rows.length + ')</summary><ul class="pay-list">' + a.rows.map(function(x){
       return '<li><div class="pi"><b>' + (x.kind === 'adv' ? 'سلفة ' : 'مرتب ') + fmt(x.amount) + '</b><small>' + fmtISO(x.date) + ' · من ' + esc(x.src) + '</small></div>' +
@@ -1722,6 +1722,7 @@ function renderList(){
 
 var SPLIT = 'كاش + تحويل';
 var METHODS = ['كاش', 'فودافون كاش', 'إنستاباي', SPLIT];
+function mName(m){ return m === 'كاش' ? 'نقدي' : m === SPLIT ? 'نقدي + تحويل' : (m || ''); }  // «كاش» was easy to mix up with «فودافون كاش»
 function cashOf(x){ if (x.carry || x.type === DISC) return 0; var a = +x.amount || 0; if (!x.method || x.method === 'كاش') return a; if (x.method === SPLIT) return round2(a - (+x.xfer || 0)); return 0; }
 function xferOf(x){ if (x.carry || x.type === DISC) return 0; return round2((+x.amount || 0) - cashOf(x)); }
 function splitField(id, wrap){
@@ -1869,7 +1870,7 @@ function payRowsHtml(c){
   var pp = S.printFor && list.filter(function(x){ return x.id === S.printFor; })[0];
   return (pp ? printCardHtml(c, pp) : '') + '<ul class="pay-list">' + list.map(function(p){
     var conf = S.confirm === 'dp:' + p.id;
-    var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method && p.type !== DISC ? ' · ' + esc(p.method) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.type === DISC ? ' · <b style="color:var(--warn-ink)">خصم من صاحب المحل (مش فلوس، وبيتخصم من الربح)</b>' : '') + (p.carry ? ' · <b style="color:var(--accent)">ترحيل لحساب تاني (مش فلوس)</b>' : (p.id && autoCarries()[p.id] ? ' · <b style="color:var(--accent)">غالباً ترحيل لحساب مجمع (مش بيتحسب)</b>' : '')) + (p.note ? ' · ' + esc(p.note) : '');
+    var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method && p.type !== DISC ? ' · ' + esc(mName(p.method)) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.type === DISC ? ' · <b style="color:var(--warn-ink)">خصم من صاحب المحل (مش فلوس، وبيتخصم من الربح)</b>' : '') + (p.carry ? ' · <b style="color:var(--accent)">ترحيل لحساب تاني (مش فلوس)</b>' : (p.id && autoCarries()[p.id] ? ' · <b style="color:var(--accent)">غالباً ترحيل لحساب مجمع (مش بيتحسب)</b>' : '')) + (p.note ? ' · ' + esc(p.note) : '');
     return '<li><div class="pi"><b>' + fmt(p.amount) + ' جنيه</b><small>' + sub + '</small></div>' +
       (!p.carry ? '<button type="button" class="btn small ghost" data-act="prOpen" data-p="' + esc(p.id) + '">طباعة</button>' : '') +
       (c.phone ? '<a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.phone, receiptText(c, p))) + '">واتساب</a>' : '') +
@@ -1925,7 +1926,7 @@ function renderDetail(c){
       '<div class="pay-form"><div class="field" style="margin:0"><label for="pay-amt">المبلغ (جنيه)</label><input id="pay-amt" type="number" inputmode="decimal" min="0" step="any" value="' + def + '"></div>' +
       '<div class="field" style="margin:0"><label for="pay-date">التاريخ</label><input id="pay-date" type="date" value="' + iso(today0()) + '"></div>' +
       '<div class="field" style="margin:0"><label>المستلم</label><div style="padding:10px 0;font-weight:700">' + esc(S.user ? S.user.name : '') + '</div></div>' +
-      '<div class="field" style="margin:0"><label for="pay-method">طريقة الدفع</label><select id="pay-method" data-split="pay-xfer-w">' + METHODS.map(function(m){ return '<option>' + m + '</option>'; }).join('') + '</select></div>' +
+      '<div class="field" style="margin:0"><label for="pay-method">طريقة الدفع</label><select id="pay-method" data-split="pay-xfer-w">' + METHODS.map(function(m){ return '<option value="' + m + '">' + mName(m) + '</option>'; }).join('') + '</select></div>' +
       splitField('pay-xfer', 'pay-xfer-w') +
       '<div class="field" style="margin:0"><label for="pay-type">النوع</label><select id="pay-type"><option>قسط</option>' + (isOwner() ? '<option>تسوية</option><option>خصم</option>' : '') + '</select></div>' +
       (k.extras ? '<div class="field" style="margin:0"><label for="pay-extra">منها للإضافات</label><input id="pay-extra" type="number" inputmode="decimal" min="0" step="any" value="0"></div>' : '') +
@@ -2009,7 +2010,7 @@ function renderDay(){
   list.forEach(function(p){
     var a = +p.amount || 0; total += a;
     var w = p.by || 'غير محدد'; by[w] = (by[w] || 0) + a;
-    if (cashOf(p)) mt['كاش'] = (mt['كاش'] || 0) + cashOf(p);
+    if (cashOf(p)) mt['نقدي'] = (mt['نقدي'] || 0) + cashOf(p);
     if (xferOf(p)){ var mm = p.method === SPLIT ? 'تحويل' : (p.method || 'تحويل'); mt[mm] = (mt[mm] || 0) + xferOf(p); }
   });
   var h = tabs('day') + (isOwner() ? '' : '<p class="note">بتشوف تحصيلك إنت بس.</p>') + '<div class="card"><div class="field" style="margin:0"><label for="day">اليوم</label><input id="day" data-s="day" type="date" value="' + esc(d) + '"></div></div>';
@@ -2020,7 +2021,7 @@ function renderDay(){
   if (list.length){
     h += '<div class="card"><h2>الدفعات</h2><ul class="tl">' + list.map(function(p){
       var c = findC(p.n);
-      return '<li' + (c ? ' data-act="open" data-id="' + c.n + '" role="button" tabindex="0" style="cursor:pointer"' : '') + '><b>' + fmt(p.amount) + ' جنيه · ' + esc(c ? c.name : 'عقد ' + p.n) + '</b><small>#' + p.n + (p.by ? ' · ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) + (p.method === SPLIT ? ' (تحويل ' + fmt(p.xfer) + ')' : '') : '') + '</small></li>';
+      return '<li' + (c ? ' data-act="open" data-id="' + c.n + '" role="button" tabindex="0" style="cursor:pointer"' : '') + '><b>' + fmt(p.amount) + ' جنيه · ' + esc(c ? c.name : 'عقد ' + p.n) + '</b><small>#' + p.n + (p.by ? ' · ' + esc(p.by) : '') + (p.method ? ' · ' + esc(mName(p.method)) + (p.method === SPLIT ? ' (تحويل ' + fmt(p.xfer) + ')' : '') : '') + '</small></li>';
     }).join('') + '</ul></div>';
     h += '<button type="button" class="btn small" data-act="copyDay">نسخ تقرير اليوم</button>';
   }
@@ -2069,21 +2070,21 @@ function renderBox(){
       '<div class="row3"><div><span>افتتاح</span><b>' + fmt(rg.open) + '</b></div><div><span>دخل</span><b><bdi dir="ltr">+' + fmt(inn) + '</bdi></b></div><div><span>خرج</span><b><bdi dir="ltr">−' + fmt(out) + '</bdi></b></div></div></div>';
   } else {
     var ms = 0; sales.forEach(function(x){ ms += cashOf(x); });
-    h += '<div class="register"><span>بيعك الكاش النهارده</span><div class="lcd">' + fmt(round2(ms)) + '</div></div>';
+    h += '<div class="register"><span>بيعك النقدي النهارده</span><div class="lcd">' + fmt(round2(ms)) + '</div></div>';
   }
   h += quickHtml(d);
   var exps = S.exps.filter(function(x){ return x.date === d && mineOrOwner(x); });
   // cash sale
-  h += '<div class="card"><h2>بيع كاش</h2><div class="pay-form">' +
+  h += '<div class="card"><h2>بيع نقدي</h2><div class="pay-form">' +
     '<div class="field" style="margin:0"><label for="cs-type">النوع</label><select id="cs-type">' + opts(SALE_TYPES) + '</select></div>' +
     '<div class="field" style="margin:0"><label for="cs-item">الصنف</label><input id="cs-item" type="text" placeholder="مثلاً: سماعة بلوتوث"></div>' +
     '<div class="field" style="margin:0"><label for="cs-amt">سعر البيع</label><input id="cs-amt" type="number" inputmode="decimal" min="0"></div>' +
-    '<div class="field" style="margin:0"><label for="cs-method">طريقة الدفع</label><select id="cs-method" data-split="cs-xfer-w">' + opts(METHODS) + '</select></div>' +
+    '<div class="field" style="margin:0"><label for="cs-method">طريقة الدفع</label><select id="cs-method" data-split="cs-xfer-w">' + METHODS.map(function(m){ return '<option value="' + m + '">' + mName(m) + '</option>'; }).join('') + '</select></div>' +
     splitField('cs-xfer', 'cs-xfer-w') +
     '<div class="field" style="margin:0"><label for="cs-note">ملاحظات</label><input id="cs-note" type="text"></div>' +
     '</div><button type="button" class="btn primary block" style="margin-bottom:0" data-act="addCash">تسجيل البيعة</button>';
   if (sales.length) h += '<ul class="pay-list" style="margin-top:10px">' + sales.map(function(x){
-    return '<li><div class="pi"><b>' + fmt(x.amount) + ' جنيه · ' + esc(x.item || x.type) + '</b><small>' + esc(x.type) + (x.method && x.method !== 'كاش' ? ' · ' + esc(x.method) : '') + (x.by ? ' · ' + esc(x.by) : '') + '' + '</small></div>' +
+    return '<li><div class="pi"><b>' + fmt(x.amount) + ' جنيه · ' + esc(x.item || x.type) + '</b><small>' + esc(x.type) + (x.method && x.method !== 'كاش' ? ' · ' + esc(mName(x.method)) : '') + (x.by ? ' · ' + esc(x.by) : '') + '' + '</small></div>' +
       (isOwner() ? delBtn('delCash', x.id) : '') + '</li>';
   }).join('') + '</ul>';
   h += '</div>';
@@ -2101,7 +2102,7 @@ function renderBox(){
   // close (owner sees the full drawer; staff only their own entries)
   if (!isOwner()) return h + '<p class="note">تقفيل الدرج بيعمله صاحب المحل.</p>';
   var d2s = S.moves.filter(function(m){ return m.kind === 'd2s' && m.date === d; });
-  h += '<div class="card"><h2>فلوس طالعة من الدرج للخزنة أو تسييل</h2><p class="sub" style="margin-top:0">«الخزنة»: الدرج اتملى وشلت منه فلوس للخزنة قبل التقفيل. «فودافون كاش / إنستاباي»: تسييل، حد أخد كاش من الدرج وبعت قصاده تحويل. بتتخصم من المفروض في الدرج وبتدخل الحساب على طول.</p>' +
+  h += '<div class="card"><h2>فلوس طالعة من الدرج للخزنة أو تسييل</h2><p class="sub" style="margin-top:0">«الخزنة»: الدرج اتملى وشلت منه فلوس للخزنة قبل التقفيل. «فودافون كاش / إنستاباي»: تسييل، حد أخد نقدي من الدرج وبعت قصاده تحويل. بتتخصم من المفروض في الدرج وبتدخل الحساب على طول.</p>' +
     '<div class="pay-form"><div class="field" style="margin:0"><label for="d2s-amt">المبلغ</label><input id="d2s-amt" type="number" inputmode="decimal" min="0"></div>' +
     acctSel('d2s-to', 'رايحة على') + '<div class="field wide" style="margin:0"><label for="d2s-note">ملاحظة</label><input id="d2s-note" type="text" placeholder="مثلاً: تسييل لفلان"></div></div>' +
     '<button type="button" class="btn primary block" style="margin:0" data-act="addD2s">تسجيل</button>' +
@@ -2112,7 +2113,11 @@ function renderBox(){
   var r = boxDay(d), cl = isClosed(S.drawers[d]) ? S.drawers[d] : null;
   h += '<div class="card"><h2>تقفيل الدرج</h2>' +
     row('رصيد الافتتاح' + (r.openFrom ? ' (فكة ' + fmtISO(r.openFrom) + ')' : ''), r.open) +
-    row('+ أقساط كاش', r.inst) + row('+ مقدمات عقود جديدة', r.down) + row('+ بيع كاش', r.sale) + row('− مصروفات', r.exp) +
+    (r.openFrom && isOwner() ? (S.fixOpen === d ? '<div class="just" style="display:block;margin:6px 0 10px"><p class="sub" style="margin:0 0 8px">لو الفكة اللي اتسابت يوم ' + fmtISO(r.openFrom) + ' اتعدّت غلط، اكتب الرقم الصح. اللي اتسلّم للخزنة يومها هيفضل زي ما هو، والفرق هيتحسب على تقفيلة يومها.</p>' +
+        '<div class="two" style="align-items:end"><div class="field" style="margin:0"><label for="fx-left">الفكة الصح</label><input id="fx-left" type="number" inputmode="decimal" value="' + esc(r.open) + '"></div>' +
+        '<button type="button" class="btn primary block" style="margin:0" data-act="fixOpenSave" data-d="' + esc(r.openFrom) + '">حفظ</button></div></div>'
+      : '<button type="button" class="btn small ghost" style="margin:0 0 8px" data-act="fixOpen">عدّل الفكة</button>') : '') +
+    row('+ أقساط نقدي', r.inst) + row('+ مقدمات عقود جديدة', r.down) + row('+ بيع نقدي', r.sale) + row('− مصروفات', r.exp) +
     (r.toSafe ? row('− طلع من الدرج (للخزنة / تسييل)', r.toSafe) : '') +
     '<div class="rep-row" style="font-size:1.1rem"><span><b>المفروض في الدرج</b></span><b>' + fmt(r.expected) + '</b></div>';
   if (r.instOther || r.saleOther) h += '<p class="sub" style="margin:8px 0 0">تحويلات (فودافون كاش / إنستاباي) مش في الدرج: ' + fmt(r.instOther + r.saleOther) + ' جنيه</p>';
@@ -2124,7 +2129,7 @@ function renderBox(){
       '<div class="rep-row"><span>' + (diff < 0 ? 'عجز' : diff > 0 ? 'زيادة' : 'مظبوط') + '</span><b style="color:' + (diff < 0 ? 'var(--bad)' : diff > 0 ? 'var(--warn-ink)' : 'var(--good)') + '">' + fmt(Math.abs(diff)) + '</b></div>' +
       row('الفكة لبكرة', cl.left) + row('اتسلّم لصاحب المحل', round2((+cl.counted || 0) - (+cl.left || 0))) +
       '<small class="sub">اتقفل بواسطة ' + esc(cl.by || '') + '</small></div>' +
-      (diff > 0.5 ? '<p class="sub" style="margin:8px 0 0">الزيادة غالباً بيع كاش ما اتسجلش. الفلوس اتحسبت صح في التسليم للخزنة، والفرق محفوظ في «سجل فروقات الدرج».</p>' : '') +
+      (diff > 0.5 ? '<p class="sub" style="margin:8px 0 0">الزيادة غالباً بيع نقدي ما اتسجلش. الفلوس اتحسبت صح في التسليم للخزنة، والفرق محفوظ في «سجل فروقات الدرج».</p>' : '') +
       '<div class="actions"><button type="button" class="btn small" data-act="copyBox">نسخ تقرير الدرج</button><button type="button" class="btn small ghost" data-act="reclose">تعديل التقفيل</button></div>';
   } else {
     h += '<div class="pay-form" style="margin-top:12px">' +
@@ -2140,7 +2145,7 @@ function quickList(){ return (S.set.quick || []).slice(); }
 function quickHtml(d){
   var q = quickList(), own = isOwner();
   var h = '<div class="card"><div class="c-top"><h2 style="margin:0">بيع سريع</h2>' + (own ? '<button type="button" class="btn small ghost" style="margin:0" data-act="qEdit">' + (S.qEdit ? 'خلصت' : 'تعديل الزراير') + '</button>' : '') + '</div>';
-  if (!q.length && !S.qEdit) h += '<p class="sub" style="margin:8px 0 0">' + (own ? 'دوس «تعديل الزراير» وضيف الحاجات اللي بتتباع كاش كتير بسعرها، وكل زرار هيسجل بيعة بدوسة واحدة.' : 'صاحب المحل لسه ما ضافش زراير البيع السريع.') + '</p>';
+  if (!q.length && !S.qEdit) h += '<p class="sub" style="margin:8px 0 0">' + (own ? 'دوس «تعديل الزراير» وضيف الحاجات اللي بتتباع نقدي كتير بسعرها، وكل زرار هيسجل بيعة بدوسة واحدة.' : 'صاحب المحل لسه ما ضافش زراير البيع السريع.') + '</p>';
   if (q.length) h += '<div class="qgrid">' + q.map(function(x){
     return '<button type="button" class="qbtn" data-act="' + (S.qEdit ? 'qDel' : 'qSell') + '" data-q="' + esc(x.id) + '"' + (S.qEdit && S.confirm === 'qDel:' + x.id ? ' style="border-color:var(--bad)"' : '') + '><b>' + esc(x.label) + '</b><span>' + (S.qEdit ? (S.confirm === 'qDel:' + x.id ? 'دوس تاني للمسح' : '× مسح') : fmt(x.price)) + '</span></button>';
   }).join('') + '</div>';
@@ -2183,7 +2188,7 @@ function diffLogHtml(){
     return '<li><div class="pi"><b>' + fmtISO(d) + ' · ' + (Math.abs(df) < 0.5 ? '<span style="color:var(--good)">مظبوط</span>' : df > 0 ? '<span style="color:var(--warn-ink)">زيادة ' + fmt(df) + '</span>' : '<span style="color:var(--bad)">عجز ' + fmt(-df) + '</span>') + '</b><small>' + (dayPeople(d).join('، ') || '—') + '</small></div></li>';
   }).join('');
   return '<div class="card"><details><summary>سجل فروقات الدرج (آخر ' + days.length + ' يوم)</summary>' +
-    '<p class="sub">الزيادة غالباً بيع كاش ما اتسجلش، والعجز فلوس طلعت من غير ما تتسجل (مصروف، فكة، غلط). تحت كل يوم أسماء اللي سجلوا فيه.</p>' +
+    '<p class="sub">الزيادة غالباً بيع نقدي ما اتسجلش، والعجز فلوس طلعت من غير ما تتسجل (مصروف، فكة، غلط). تحت كل يوم أسماء اللي سجلوا فيه.</p>' +
     row('إجمالي الزيادة', round2(plus)) + row('إجمالي العجز', round2(minus)) + '<ul class="pay-list">' + rows + '</ul></details></div>';
 }
 function row(label, v){ return '<div class="rep-row"><span>' + label + '</span><b>' + (typeof v === 'string' ? esc(v) : fmt(v)) + '</b></div>'; }
@@ -2194,7 +2199,7 @@ function delBtn(act, id){
 function boxText(){
   var d = S.bday, r = boxDay(d), cl = S.drawers[d] || {};
   return 'تقفيل درج ' + fmtISO(d) + ' - ' + S.set.shop +
-    '\nرصيد الافتتاح: ' + fmt(r.open) + '\nأقساط كاش: ' + fmt(r.inst) + '\nمقدمات: ' + fmt(r.down) + '\nبيع كاش: ' + fmt(r.sale) + '\nمصروفات: ' + fmt(r.exp) + (r.toSafe ? '\nطلع من الدرج (خزنة / تسييل): ' + fmt(r.toSafe) : '') +
+    '\nرصيد الافتتاح: ' + fmt(r.open) + '\nأقساط نقدي: ' + fmt(r.inst) + '\nمقدمات: ' + fmt(r.down) + '\nبيع نقدي: ' + fmt(r.sale) + '\nمصروفات: ' + fmt(r.exp) + (r.toSafe ? '\nطلع من الدرج (خزنة / تسييل): ' + fmt(r.toSafe) : '') +
     '\nالمفروض: ' + fmt(r.expected) + (cl.counted !== undefined ? '\nالموجود: ' + fmt(cl.counted) + '\nالفرق: ' + fmt(round2(cl.counted - r.expected)) +
     '\nالفكة لبكرة: ' + fmt(cl.left) + '\nاتسلّم: ' + fmt(round2(cl.counted - cl.left)) : '') +
     ((r.instOther + r.saleOther) ? '\nتحويلات: ' + fmt(r.instOther + r.saleOther) : '');
@@ -2300,8 +2305,8 @@ function dashHtml(rows){
     '<div class="k blue"><span>فلوس برّه عند العملاء</span><b>' + fmt(out) + '</b><small>على ' + work + ' عقد شغّال</small></div>' +
     '<div class="k red"><span>متأخرات لازم تتلم</span><b>' + fmt(late) + '</b><small>عند ' + lateN + ' عميل' + (perm ? ' · ' + perm + ' مستأذن' : '') + '</small></div>' +
     '<div class="k green"><span>اتحصّل الشهر ده</span><b>' + fmt(cur.got) + '</b><small>من ' + fmt(cur.due) + ' مستحق · ' + (cur.due ? Math.round(cur.got / cur.due * 100) : 0) + '%</small></div>' +
-    '<div class="k violet"><span>دخل النهارده</span><b>' + fmt(todayInst + todaySale) + '</b><small>أقساط ' + fmt(todayInst) + ' (' + todayN + ') · كاش ' + fmt(todaySale) + '</small></div></div>';
-  h += '<div class="tiles"><div class="tile late"><span>عملاء متأخرين</span><b>' + lateN + '</b></div><div class="tile"><span>مبيعات كاش الشهر</span><b>' + fmt(monSale) + '</b></div><div class="tile"><span>مصروفات الشهر</span><b>' + fmt(monExp) + '</b></div></div>';
+    '<div class="k violet"><span>دخل النهارده</span><b>' + fmt(todayInst + todaySale) + '</b><small>أقساط ' + fmt(todayInst) + ' (' + todayN + ') · نقدي ' + fmt(todaySale) + '</small></div></div>';
+  h += '<div class="tiles"><div class="tile late"><span>عملاء متأخرين</span><b>' + lateN + '</b></div><div class="tile"><span>مبيعات نقدي الشهر</span><b>' + fmt(monSale) + '</b></div><div class="tile"><span>مصروفات الشهر</span><b>' + fmt(monExp) + '</b></div></div>';
   h += catOutHtml(rows);
   var max = 1; md.forEach(function(d){ max = Math.max(max, d.due, d.got); });
   h += '<div class="card"><h2>التحصيل شهر بشهر</h2><p class="sub" style="margin-top:0">الرمادي المستحق، والأخضر اللي اتحصّل فعلاً</p><div class="cols">' + md.map(function(d){
@@ -2494,8 +2499,8 @@ function bkXlsx(){
       'إجمالي القسط': +c.total || 0, 'الشهور': +c.months || 0, 'الخطة': c.plan ? planStr(c.plan) : '', 'أول قسط': c.first || '', 'اتدفع': k.paid, 'المتأخر': k.late, 'الباقي': k.rem, 'الإضافات': k.extras, 'الحالة': k.status,
       'الضامن': c.gname || '', 'موبايل الضامن': c.gphone || '', 'ملاحظات': c.notes || '' }; }));
     add('الدفعات', S.pays.slice().sort(function(a, b){ return a.date < b.date ? -1 : 1; }).map(function(p){ var c = findC(p.n); return { 'التاريخ': p.date, 'رقم العقد': p.n, 'العميل': c ? c.name : '', 'المبلغ': +p.amount || 0, 'منها إضافات': +p.extra || 0,
-      'الطريقة': p.method || '', 'منها تحويل': +p.xfer || 0, 'النوع': p.carry ? 'ترحيل' : (p.type || 'قسط'), 'سجّلها': p.by || '', 'ملاحظة': p.note || '' }; }));
-    add('بيع كاش', S.cash.map(function(x){ return { 'التاريخ': x.date, 'النوع': x.type || '', 'الصنف': x.item || '', 'المبلغ': +x.amount || 0, 'الطريقة': x.method || '', 'منها تحويل': +x.xfer || 0, 'سجّلها': x.by || '' }; }));
+      'الطريقة': mName(p.method), 'منها تحويل': +p.xfer || 0, 'النوع': p.carry ? 'ترحيل' : (p.type || 'قسط'), 'سجّلها': p.by || '', 'ملاحظة': p.note || '' }; }));
+    add('بيع نقدي', S.cash.map(function(x){ return { 'التاريخ': x.date, 'النوع': x.type || '', 'الصنف': x.item || '', 'المبلغ': +x.amount || 0, 'الطريقة': mName(x.method), 'منها تحويل': +x.xfer || 0, 'سجّلها': x.by || '' }; }));
     add('المصروفات', S.exps.map(function(x){ return { 'التاريخ': x.date, 'البند': x.cat || '', 'المبلغ': +x.amount || 0, 'ملاحظة': x.note || '', 'سجّلها': x.by || '' }; }));
     add('تقفيل الدرج', closedDays().sort().map(function(d){ var w = S.drawers[d]; return { 'اليوم': d, 'المفروض': boxDay(d).expected, 'المعدود': +w.counted || 0, 'اتساب': +w.left || 0, 'الفرق': round2((+w.counted || 0) - boxDay(d).expected), 'قفّله': w.by || '' }; }));
     add('حركة الخزنة', S.moves.map(function(m){ return { 'التاريخ': m.date, 'النوع': kindOf(m.kind)[1], 'المبلغ': +m.amount || 0, 'من': accName(m.from), 'إلى': accName(m.to), 'الشخص': m.person || '', 'ملاحظة': m.note || '', 'سجّلها': m.by || '' }; }));
@@ -2633,7 +2638,7 @@ function earlyHtml(c, k){
 }
 
 /* ---------- the safe (cash), the transfers wallet (Vodafone Cash / InstaPay on the owner's phone) and suppliers ---------- */
-var ACCT = { safe: 'الخزنة (كاش)', voda: 'فودافون كاش', insta: 'إنستاباي' };
+var ACCT = { safe: 'الخزنة (نقدي)', voda: 'فودافون كاش', insta: 'إنستاباي' };
 var ACCTS = ['safe', 'voda', 'insta'];
 function normAcct(a){ return a === 'xfer' ? 'voda' : a; }  // before the two wallets were split, transfers were one account: count it as Vodafone Cash
 var ACCT_EXTRA;
@@ -2684,7 +2689,7 @@ function acctLedger(a){
     Object.keys(S.drawers).forEach(function(d){ var dw = S.drawers[d]; var hd = round2((+dw.counted || 0) - (+dw.left || 0)); if (since(d) && hd) L.push({ date: d, amt: hd, label: 'تسليم الدرج', by: dw.by }); });
   } else {
     S.pays.forEach(function(p){ var x = xferOf(p); if (x && walletOf(p) === a && since(p.date)){ var c = findC(p.n); L.push({ date: p.date, amt: x, label: 'قسط · ' + (c ? c.name : '#' + p.n), by: p.by, xid: p.id }); } });
-    S.cash.forEach(function(p){ var x = xferOf(p); if (x && walletOf(p) === a && since(p.date)) L.push({ date: p.date, amt: x, label: 'بيع كاش · ' + (p.item || p.type), by: p.by, xid: p.id }); });
+    S.cash.forEach(function(p){ var x = xferOf(p); if (x && walletOf(p) === a && since(p.date)) L.push({ date: p.date, amt: x, label: 'بيع · ' + (p.item || p.type), by: p.by, xid: p.id }); });
   }
   S.moves.forEach(function(m){
     if (!since(m.date)) return;
@@ -2714,7 +2719,7 @@ function supAccount(id){
   return { bought: round2(bought), paid: round2(paid), owe: round2(bought - paid), rows: rows };
 }
 function moneyPair(prefix){
-  return '<div class="field" style="margin:0"><label for="' + prefix + '-cash">من الخزنة (كاش)</label><input id="' + prefix + '-cash" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
+  return '<div class="field" style="margin:0"><label for="' + prefix + '-cash">من الخزنة (نقدي)</label><input id="' + prefix + '-cash" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
          '<div class="field" style="margin:0"><label for="' + prefix + '-xfer">تحويل</label><div style="display:flex;gap:6px"><input id="' + prefix + '-xfer" type="number" inputmode="decimal" min="0" step="any" placeholder="0" style="flex:1;min-width:0">' +
          '<select id="' + prefix + '-xacct" aria-label="من" style="width:auto"><option value="voda">فودافون كاش</option><option value="insta">إنستاباي</option></select></div></div>';
 }
@@ -2722,7 +2727,7 @@ function moveHint(k){
   return {
     pw: 'الفلوس بتطلع من الخزنة (أو التحويلات) وبتتسجل على حساب الشريك. مش مصروف ومش بتقلل الربح.',
     pd: 'الشريك رجّع فلوس كان سحبها أو حط فلوس في المحل. بتدخل الخزنة (أو التحويلات) وبتتخصم من اللي عليه.',
-    sw: 'فلوس اتنقلت من حساب لحساب: كاش اتسحب من الخزنة واتبعت تحويل، أو العكس، أو تحويل داخلي من فودافون كاش لإنستاباي. مبيأثرش على حساب حد ولا على الربح.'
+    sw: 'فلوس اتنقلت من حساب لحساب: نقدي اتسحب من الخزنة واتبعت تحويل، أو العكس، أو تحويل داخلي من فودافون كاش لإنستاباي. مبيأثرش على حساب حد ولا على الربح.'
   }[k] || 'تسليم الدرج بيدخل الخزنة لوحده من تقفيل الدرج، والتحويلات من الأقساط والبيع بتدخل لوحدها.';
 }
 function renderSafe(){
@@ -2733,7 +2738,7 @@ function renderSafe(){
   if (tab === 'safe'){
     if (own){
       var bv = acctBal('voda'), bi = acctBal('insta'), bs = acctBal('safe');
-      h += '<div class="wallets"><div class="wallet w-safe"><span>الخزنة كاش</span><b>' + fmt(bs) + '</b><small>جنيه</small></div>' +
+      h += '<div class="wallets"><div class="wallet w-safe"><span>الخزنة نقدي</span><b>' + fmt(bs) + '</b><small>جنيه</small></div>' +
         '<div class="wallet w-voda"><span>فودافون كاش</span><b>' + fmt(bv) + '</b><small>جنيه</small></div>' +
         '<div class="wallet w-insta"><span>إنستاباي</span><b>' + fmt(bi) + '</b><small>جنيه</small></div></div>' +
         '<p class="res-sum" style="margin-top:-6px"><span>الإجمالي <b>' + fmt(round2(bs + bv + bi)) + '</b> جنيه</span>' + (acctOpen('safe').date !== '2000-01-01' ? '<span>من ' + fmtISO(acctOpen('safe').date) + '</span>' : '') + '</p>';
@@ -3162,6 +3167,17 @@ $('main').addEventListener('click', function(e){
     if (S.drawers[S.bday] && S.drawers[S.bday].spots) dw.spots = S.drawers[S.bday].spots;
     S.drawers[S.bday] = dw; S.confirm = null;
     FB.setDoc('drawer/' + S.bday, dw).catch(fail('مقدرتش أحفظ التقفيل! اتأكد من النت.')); renderAll(); toast('اتقفل اليوم'); return;
+  }
+  if (act === 'fixOpen'){ if (isOwner()){ S.fixOpen = S.bday; renderAll(); } return; }
+  if (act === 'fixOpenSave'){
+    if (!isOwner()) return;
+    var fd = btn.dataset.d, pw = S.drawers[fd], nv = parseFloat($('fx-left').value);
+    if (!isClosed(pw) || !(nv >= 0)){ toast('اكتب الفكة الصح'); return; }
+    var dlt = round2(nv - (+pw.left || 0)); if (!dlt){ S.fixOpen = null; renderAll(); return; }
+    var nw = clone(pw); nw.left = round2(nv); nw.counted = round2((+pw.counted || 0) + dlt);  // the cash handed to the safe that day doesn't change
+    S.drawers[fd] = nw; FB.setDoc('drawer/' + fd, nw).catch(fail('مقدرتش أحفظ.'));
+    logAct('تعديل فكة الدرج', fmtISO(fd) + ': ' + fmt(pw.left) + ' ← ' + fmt(nv));
+    S.fixOpen = null; renderAll(); toast('اتعدّلت فكة ' + fmtISO(fd) + ' لـ ' + fmt(nv)); return;
   }
   if (act === 'reclose'){ if (isOwner()){ S.confirm = 'reclose'; renderAll(); } return; }
   if (act === 'safeTab'){ S.safeTab = btn.dataset.f; S.supId = null; S.confirm = null; renderAll(); window.scrollTo(0, 0); return; }
