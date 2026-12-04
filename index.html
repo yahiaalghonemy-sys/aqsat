@@ -1727,9 +1727,9 @@ function readSplit(method, amount, id){
 }
 function newDraft(c){
   if (c) return { editId: c.n, name: c.name, phone: c.phone || '', nid: c.nid || '', device: c.device || '', cash: String(c.cash || ''), down: String(c.down || 0),
-                  total: String(c.total), months: String(c.months), plan: (c.plan && c.plan.length) ? c.plan.map(function(x){ return x.m + '×' + x.a; }).join(' + ') : '', first: c.first || '', sold: c.sold || '', gname: c.gname || '', gphone: c.gphone || '', email: c.email || '', notes: c.notes || '' };
+                  total: String(c.total), months: String(c.months), plan: (c.plan && c.plan.length) ? c.plan.map(function(x){ return x.m + '×' + x.a; }).join(' + ') : '', first: c.first || '', sold: c.sold || '', gname: c.gname || '', gphone: c.gphone || '', email: c.email || '', notes: c.notes || '', cat: c.cat || '' };
   var n = edate(today0(), 1); n.setDate(1);
-  return { editId: null, name: '', phone: '', nid: '', device: '', cash: '', down: '', total: '', months: '10', plan: '', first: iso(n), sold: iso(today0()), gname: '', gphone: '', email: '', notes: '' };
+  return { editId: null, name: '', phone: '', nid: '', device: '', cash: '', down: '', total: '', months: '10', plan: '', first: iso(n), sold: iso(today0()), gname: '', gphone: '', email: '', notes: '', cat: 'New' };
 }
 function planStr(pl){ return pl.map(function(x){ return x.m + '×' + fmt(x.a); }).join(' + '); }
 function parsePlan(t){
@@ -1828,6 +1828,7 @@ function renderForm(){
   return '<div class="card">' + fld('name', 'اسم العميل', 'name', d) +
     '<div class="two">' + fld('phone', 'الموبايل (واتساب)', 'phone', d, tel) + fld('nid', 'الرقم القومي', 'nid', d, 'type="text" inputmode="numeric"') + '</div>' +
     fld('device', 'الجهاز', 'device', d) +
+    '<div class="field"><label for="f-cat">التصنيف</label><select id="f-cat" data-d="cat">' + catOpts(d.cat) + '</select></div>' +
     fld('email', 'جيميل العميل (عشان يشوف كشف حسابه)', 'email', d, 'type="email" dir="ltr" style="text-align:right" autocomplete="off"') +
     '<div class="two">' + fld('cash', 'السعر الكاش', 'cash', d, num) + fld('down', 'المقدم', 'down', d, num) + '</div>' +
     '<div class="two">' + fld('total', 'إجمالي القسط', 'total', d, num) + fld('months', 'عدد الشهور', 'months', d, 'type="number" inputmode="numeric" min="1" max="60" step="1"') + '</div>' +
@@ -1937,6 +1938,7 @@ function renderDetail(c){
     '<div class="field wide" style="margin:0"><label for="ex-date">التاريخ</label><input id="ex-date" type="date" value="' + iso(today0()) + '"></div></div>' +
     '<label class="chk" style="display:flex;gap:8px;align-items:center;margin:0 0 10px;font-size:.9rem"><input id="ex-old" type="checkbox" style="width:auto">ده باقي حساب قديم اتنقل هنا (فيه ربح تقسيط)</label>' +
     '<button type="button" class="btn small" data-act="addExt">أضف على الحساب</button></details></div>';
+  if (isOwner()) h += catCard(c);
   if (isOwner()) h += mergeCard(c);
   if (isOwner() && calc(c).rem > 0 && c.cat !== ARCH) h += joinCard(c);
 
@@ -2221,7 +2223,18 @@ function monthlyData(rows, n){
 }
 var ST_COLORS = [['منتظم', '#10b981'], ['متأخر شهر', '#f59e0b'], ['متعثر', '#ef4444'], ['مستأذن', '#3b82f6'], ['خلصان', '#64748b'], ['اتقفل بتسوية', '#94a3b8'], ['أرشيف', '#475569']];
 /* outstanding money per category (the owner's sheets: VIP, New, Mobile, ...) */
-var CAT_NAMES = { VIP: 'VIP', New: 'جديد (New)', Mobile: 'موبايل (Mobile)', App: 'أجهزة (App)', Multi: 'متعدد (Multi)', Unstable: 'غير مستقر (Unstable)', 'Bad Debit': 'معدومة (Bad Debit)', Tiny: 'صغير (Tiny)' };
+var CATS = ['VIP', 'New', 'Mobile', 'App', 'Multi', 'Unstable', 'Bad Debit', 'Tiny', 'Archive'];
+var CAT_NAMES = { Archive: 'الأرشيف (Archive)', VIP: 'VIP', New: 'جديد (New)', Mobile: 'موبايل (Mobile)', App: 'أجهزة (App)', Multi: 'متعدد (Multi)', Unstable: 'غير مستقر (Unstable)', 'Bad Debit': 'معدومة (Bad Debit)', Tiny: 'صغير (Tiny)' };
+function catName(k){ return k ? (CAT_NAMES[k] || k) : 'بدون تصنيف'; }
+function catOpts(cur){
+  var l = CATS.slice(); if (cur && l.indexOf(cur) < 0) l.push(cur);
+  return (cur ? '' : '<option value="" selected>بدون تصنيف</option>') + l.map(function(k){ return '<option value="' + esc(k) + '"' + (k === cur ? ' selected' : '') + '>' + esc(catName(k)) + '</option>'; }).join('');
+}
+function catCard(c){
+  var h = '<div class="card"><details' + (S.catOpen === c.n ? ' open' : '') + '><summary>التصنيف: ' + esc(catName(c.cat)) + '</summary><p class="sub" style="margin:6px 0 10px">دوس على التصنيف اللي عايز تنقل العقد ليه. «الأرشيف» بيشيله من كل الحسابات.</p><div class="seg">' +
+    CATS.map(function(k){ return '<button type="button" data-act="catMove" data-f="' + esc(k) + '" aria-pressed="' + (c.cat === k) + '">' + esc(catName(k)) + '</button>'; }).join('') + '</div></details></div>';
+  return h;
+}
 function catOutHtml(rows){
   var g = {}, tot = 0;
   rows.forEach(function(r){
@@ -2875,7 +2888,7 @@ function renderAll(){
   renderNote(); needRender = false;
 }
 /* option lists with few choices become tappable segments; the real <select> stays (hidden) so all logic keeps reading it */
-var SEG_IDS = { 'pay-method': 1, 'pay-type': 1, 'cs-type': 1, 'cs-method': 1, 'q-type': 1, 'mv-acct': 1, 'mv-to': 1, 'd2s-to': 1, 'tr-acct': 1, 'tr-kind': 1, 'st-role': 1, 'ex-cat': 1, 'mv-pid': 1, 'ep-kind': 1, 'ep-src': 1, 'mv-kind': 'tiles2' };
+var SEG_IDS = { 'pay-method': 1, 'pay-type': 1, 'cs-type': 1, 'cs-method': 1, 'q-type': 1, 'mv-acct': 1, 'mv-to': 1, 'd2s-to': 1, 'tr-acct': 1, 'tr-kind': 1, 'st-role': 1, 'ex-cat': 1, 'mv-pid': 1, 'f-cat': 1, 'ep-kind': 1, 'ep-src': 1, 'mv-kind': 'tiles2' };
 function enhanceSegs(root){
   Object.keys(SEG_IDS).forEach(function(id){
     var sel = document.getElementById(id);
@@ -2993,6 +3006,7 @@ function saveFromDraft(){
   if (plan) c.plan = plan; else delete c.plan;
   if (!d.editId && S.user) c.createdBy = S.user.name;
   c.first = d.first; c.sold = d.sold; c.gname = d.gname.trim(); c.gphone = d.gphone.trim(); c.notes = d.notes.trim();
+  if (d.cat !== undefined) c.cat = d.cat;
   c.email = d.email.trim().toLowerCase();
   if (c.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.email)) return fail('الجيميل مش مكتوب صح.');
   sortContracts(); saveContract(c);
@@ -3279,6 +3293,10 @@ $('main').addEventListener('click', function(e){
     if (type !== DISC) S.printFor = p.id;
     S.pays.push(p); rebuildPayMap(); S.justPaid = p.id; S.confirm = null; savePay(p); renderAll();
     toast(calc(c).rem <= 0 ? 'اتسجلت. العميل خلّص كل الأقساط' : 'اتسجلت الدفعة');
+  } else if (act === 'catMove'){
+    if (!isOwner() || c.cat === btn.dataset.f) return;
+    var oldCat = c.cat; c.cat = btn.dataset.f; S.catOpen = c.n; saveContract(c); renderAll();
+    toast('اتنقل من ' + catName(oldCat) + ' لـ ' + catName(c.cat));
   } else if (act === 'photoView'){ S.photoView = btn.dataset.p; S.photoOpen = c.n; renderAll();
   } else if (act === 'photoClose'){ S.photoView = null; S.confirm = null; renderAll();
   } else if (act === 'photoDel'){
@@ -3436,6 +3454,7 @@ $('main').addEventListener('keydown', function(e){
 });
 $('main').addEventListener('change', function(e){
   var t = e.target, s = t.dataset.s;
+  if (t.tagName === 'SELECT' && t.dataset.d && S.draft){ S.draft[t.dataset.d] = t.value; return; }
   if (t.dataset.split){ var w = $(t.dataset.split); if (w) w.hidden = t.value !== SPLIT; return; }
   if (t.dataset.jn && S.join){
     S.join.sel[t.dataset.jn] = t.checked; S.join.name = $('jn-name').value; S.join.months = $('jn-months').value; S.join.first = $('jn-first').value; S.join.plan = $('jn-plan').value;
