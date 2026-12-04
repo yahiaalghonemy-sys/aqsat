@@ -2934,8 +2934,12 @@ function viewKey(){ return TOP_VIEWS[S.view] ? S.view : S.view + ':' + (S.curId 
 function route(){
   if (lastKey) scrollMem[lastKey] = window.scrollY || 0;
   // remember which main tab a customer was opened from, so «رجوع» goes back there (with its sub-tab and scroll)
-  var prevView = S.view;
+  var prevView = S.view, prevCur = S.curId;
   if (TOP_VIEWS[prevView]) S.fromTop = prevView;
+  // a customer opened from the new/edit form (e.g. from the credit check): «رجوع» goes back to the form with what was typed
+  if ((prevView === 'new' || prevView === 'edit') && S.draft && !S.justSaved) S.fromForm = prevView === 'new' ? 'new' : 'edit-' + prevCur;
+  else if (TOP_VIEWS[prevView]) S.fromForm = null;
+  S.justSaved = false;
   var h = getHash() || memHash, m;
   if ((m = /^c-([a-z0-9]+)$/.exec(h))){ S.view = 'detail'; S.curId = m[1]; }
   else if ((m = /^edit-([a-z0-9]+)$/.exec(h))){ S.view = 'edit'; S.curId = m[1]; }
@@ -3010,7 +3014,7 @@ function saveFromDraft(){
   c.email = d.email.trim().toLowerCase();
   if (c.email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c.email)) return fail('الجيميل مش مكتوب صح.');
   sortContracts(); saveContract(c);
-  var wasEdit = !!d.editId; S.draft = null;
+  var wasEdit = !!d.editId; S.draft = null; S.justSaved = true; S.fromForm = null;
   nav('c-' + c.n);
   toast(wasEdit ? 'اتحفظت التعديلات' : 'اتضاف العقد رقم ' + c.n);
 }
@@ -3518,6 +3522,7 @@ $('main').addEventListener('change', function(e){
 $('main').addEventListener('focusout', function(){ setTimeout(function(){ if (needRender) safeRender(); }, 0); });
 $('back').addEventListener('click', function(){
   if (S.view === 'edit' && S.curId) nav('c-' + S.curId);
+  else if (S.view === 'detail' && S.fromForm && S.draft){ var ff = S.fromForm; S.fromForm = null; nav(ff); }
   else nav(S.fromTop || 'list');
 });
 
