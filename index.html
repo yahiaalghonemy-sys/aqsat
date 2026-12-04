@@ -355,8 +355,43 @@ a{color:var(--accent)}
 .tabs a[aria-current="page"]{background:transparent;color:var(--accent);border:0}
 .tabs a[aria-current="page"] .ic{background:var(--accent-soft)}
 .toast{bottom:86px}
+.netbar{position:fixed;top:0;inset-inline:0;z-index:9;background:#8c5d00;color:#fff;font-size:.86rem;font-weight:600;text-align:center;padding:8px 14px calc(8px);}
+.netbar[data-was="on"]{background:var(--good)}
 @media (min-width:700px){ .tabs{border-radius:14px 14px 0 0} }
 @media (prefers-reduced-motion:reduce){ .qbtn:active{transform:none} }
+
+/* ===== printing ===== */
+#printArea{display:none}
+@media print{
+  body.printing > *:not(#printArea){display:none!important}
+  body.printing{background:#fff!important;color:#000!important}
+  body.printing #printArea{display:block}
+  .pr-book{position:relative;width:132mm;height:93mm;overflow:hidden;font-family:Arial,"IBM Plex Sans Arabic",sans-serif;font-weight:700;color:#000}
+  .pr-book div{position:absolute;height:6mm;line-height:6mm;white-space:nowrap;overflow:hidden}
+  .pr-th{width:74mm;font-family:"IBM Plex Sans Arabic",Arial,sans-serif;color:#000;font-size:10pt}
+  .pr-a4page{font-family:"IBM Plex Sans Arabic",Arial,sans-serif;color:#000}
+  .pr-a4{border:1.5px solid #000;border-radius:3mm;padding:5mm 7mm;position:relative;height:124mm;overflow:hidden;break-inside:avoid}
+  .pr-cut{text-align:center;color:#555;margin:3mm 0;font-size:9pt;letter-spacing:1px}
+  .pr-head{display:flex;flex-direction:column;align-items:center;gap:1mm;border-bottom:1px dashed #000;padding-bottom:2mm;margin-bottom:3mm}
+  .pr-head b{font-size:14pt} .pr-head span{font-size:9pt}
+  .pr-a4 .pr-head b{font-size:16pt}
+  .pr-a4 .pr-head{flex-direction:row;justify-content:space-between;padding-bottom:1.5mm;margin-bottom:2mm}
+  .pr-amt{text-align:center;margin:2mm 0 3mm}
+  .pr-amt b{display:block;font-size:18pt} .pr-a4 .pr-amt b{font-size:20pt}
+  .pr-amt span{font-size:9pt}
+  .pr-tb{width:100%;border-collapse:collapse;font-size:9.5pt}
+  .pr-a4 .pr-tb{font-size:10.5pt}
+  .pr-a4 .pr-tb th,.pr-a4 .pr-tb td{padding:0.8mm 0}
+  .pr-a4 .pr-tb{width:72%}
+  .pr-tb th{text-align:right;font-weight:500;padding:1.2mm 0;width:34%;color:#333}
+  .pr-tb td{text-align:left;font-weight:700;padding:1.2mm 0;border-bottom:1px dotted #999}
+  .pr-qr{display:flex;align-items:center;gap:3mm;justify-content:center;margin-top:3mm;font-size:8.5pt}
+  .pr-qr svg{width:22mm;height:22mm}
+  .pr-a4 .pr-qr{position:absolute;left:7mm;bottom:7mm;flex-direction:column;gap:1mm}
+  .pr-sign{display:flex;justify-content:space-between;position:absolute;bottom:5mm;inset-inline:7mm;font-size:10pt}
+  .pr-a4 .pr-qr{position:absolute;left:7mm;top:40mm;bottom:auto;flex-direction:column;gap:1mm}
+  .pr-thanks{text-align:center;margin:3mm 0 0;font-size:9pt}
+}
 </style>
 </head>
 <body>
@@ -368,6 +403,8 @@ a{color:var(--accent)}
   </header>
   <p id="note" class="note" role="status" hidden></p>
   <main id="main"></main>
+  <div id="printArea" aria-hidden="true"></div>
+  <style id="pageStyle"></style>
 </div>
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
@@ -629,6 +666,7 @@ function doJoin(c){
     S.pays.push(p); savePay(p);
     x.cat = ARCH; saveContract(x);
   });
+  logAct('دمج حسابات', srcs.map(function(x){ return x.name + ' (#' + x.n + ')'; }).join(' + ') + ' ← ' + name + ' (#' + no + ') بإجمالي ' + fmt(total), no);
   rebuildPayMap(); S.join = null;
   nav('c-' + no); toast('اتعمل الحساب المجمع رقم ' + no + ' بإجمالي ' + fmt(total));
 }
@@ -718,6 +756,85 @@ function receiptText(c, p){
   else if (k.rem <= 0) t += '\nمبروك، خلّصت كل الأقساط.';
   return t + '\nشكرًا لتعاملكم.';
 }
+/* ---------- receipt printing: the carbon booklet (Brother, 13.2 × 9.3 cm), an 80 mm thermal slip, or A4 ---------- */
+var AR_DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+var AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
+function arWords(n){
+  n = Math.round(+n || 0); if (!n) return 'صفر';
+  var ONES = ['', 'واحد', 'اثنان', 'ثلاثة', 'أربعة', 'خمسة', 'ستة', 'سبعة', 'ثمانية', 'تسعة', 'عشرة', 'أحد عشر', 'اثنا عشر', 'ثلاثة عشر', 'أربعة عشر', 'خمسة عشر', 'ستة عشر', 'سبعة عشر', 'ثمانية عشر', 'تسعة عشر'];
+  var TENS = ['', '', 'عشرون', 'ثلاثون', 'أربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تسعون'];
+  var HUND = ['', 'مائة', 'مائتان', 'ثلاثمائة', 'أربعمائة', 'خمسمائة', 'ستمائة', 'سبعمائة', 'ثمانمائة', 'تسعمائة'];
+  function w3(x){ var h = Math.floor(x / 100), r = x % 100, t = r < 20 ? ONES[r] : (ONES[r % 10] ? ONES[r % 10] + ' و' : '') + TENS[Math.floor(r / 10)];
+    return [HUND[h], t].filter(Boolean).join(' و'); }
+  var m = Math.floor(n / 1e6), t = Math.floor((n % 1e6) / 1000), l = n % 1000, parts = [];
+  if (m) parts.push(m === 1 ? 'مليون' : m === 2 ? 'مليونان' : m <= 10 ? w3(m) + ' ملايين' : w3(m) + ' مليون');
+  if (t) parts.push(t === 1 ? 'ألف' : t === 2 ? 'ألفان' : t <= 10 ? w3(t) + ' آلاف' : w3(t) + ' ألف');
+  if (l) parts.push(w3(l));
+  return parts.join(' و');
+}
+function receiptData(c, p){
+  var k = calc(c), list = payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+  var cum = 0, before = 0, instBefore = 0;
+  for (var i = 0; i < list.length; i++){ var a = +list[i].amount || 0; if (list[i].id === p.id){ before = cum; cum += a; break; } cum += a; instBefore += a - (+list[i].extra || 0); }
+  var A = amountsOf(c), cs = cumOf(A, +c.total || 0), idx = 0;
+  while (idx < A.length && cs[idx + 1] <= instBefore + 0.5) idx++;
+  var due = k.bg && idx < A.length ? edate(k.bg, idx) : null, d = pd(p.date);
+  var remain = Math.max(0, round2((+c.total || 0) + (k.extras || 0) - cum));
+  return { k: k, d: d, due: due, inst: idx + 1, months: A.length, paidAll: round2(cum), remain: remain,
+    desc: p.type === 'تسوية' ? 'تسوية العقد' : (+p.extra || 0) >= (+p.amount || 0) ? 'إضافات على الحساب' : ('قسط رقم ' + (idx + 1) + (A.length ? ' من ' + A.length : '')) + ((+p.extra || 0) > 0 ? ' + إضافات' : ''),
+    words: arWords(p.amount) + ' جنيه مصري لا غير' };
+}
+function ensureRecNo(p){
+  if (p.rec) return p.rec;
+  var nx = (+S.set.recNo || 0) + 1; S.set.recNo = nx; saveSettings();
+  p.rec = nx; savePay(p); return nx;
+}
+var BK_SX = 13.2 / 12.7, BK_SY = 9.3 / 8.6;
+// field = [y centre cm, right edge cm, left edge cm, font pt, align]; measured from the real booklet with a ruler
+var BK_FIELDS = { wday: [1.80, 2.2, 5.0, 11, 'right'], dd: [1.62, 9.8, 10.3, 10, 'center'], dm: [1.62, 10.3, 11.3, 10, 'center'], ud: [2.37, 9.8, 10.3, 10, 'center'], um: [2.37, 10.3, 11.3, 10, 'center'],
+  name: [3.13, 2.8, 9.8, 11, 'right'], cno: [3.13, 9.8, 12.3, 8, 'center'], amt: [4.33, 2.85, 5.35, 12, 'center'], words: [5.21, 1.9, 9.3, 10, 'right'],
+  desc: [6.21, 2.85, 9.8, 10, 'right'], mon: [6.27, 9.9, 11.4, 8, 'center'], paid: [7.08, 5.8, 7.8, 11, 'center'], rem: [7.11, 9.9, 11.4, 11, 'center'], recv: [7.55, 3.0, 6.0, 10, 'right'] };
+function bookletHtml(v, test){
+  var o = S.set.bkOff || {}, ox = +o.x || 0, oy = +o.y || 0;
+  return '<div class="pr-book">' + Object.keys(BK_FIELDS).map(function(key){
+    var f = BK_FIELDS[key], y = f[0] * BK_SY * 10 + oy, r = f[1] * BK_SX * 10 + ox, w = (f[2] - f[1]) * BK_SX * 10;
+    var txt = test ? key : (v[key] === undefined ? '' : v[key]);
+    return '<div style="top:' + (y - 3).toFixed(2) + 'mm;right:' + r.toFixed(2) + 'mm;width:' + w.toFixed(2) + 'mm;font-size:' + f[3] + 'pt;text-align:' + f[4] + (test ? ';outline:0.2mm solid #000' : '') + '">' + esc(String(txt)) + '</div>';
+  }).join('') + '</div>';
+}
+function receiptHtml(kind, c, p){
+  var r = receiptData(c, p), no = p.rec || '';
+  if (kind === 'book') return bookletHtml({ wday: AR_DAYS[r.d.getDay()], dd: r.d.getDate(), dm: r.d.getMonth() + 1, ud: r.due ? r.due.getDate() : '', um: r.due ? r.due.getMonth() + 1 : '',
+    name: c.name, cno: 'عقد ' + c.n, amt: fmt(p.amount), words: r.words, desc: r.desc, mon: r.due ? AR_MONTHS[r.due.getMonth()] : '', paid: fmt(r.paidAll), rem: fmt(r.remain), recv: p.by || '' });
+  var qr = qrLink(c), rows = [['العميل', c.name], ['رقم العقد', '#' + c.n], c.device ? ['الجهاز', c.device] : null, ['التاريخ', AR_DAYS[r.d.getDay()] + ' ' + fmtISO(p.date)],
+    ['البيان', r.desc + (r.due ? ' (' + AR_MONTHS[r.due.getMonth()] + ')' : '')], ['طريقة الدفع', p.method || 'كاش'], ['إجمالي المدفوع', fmt(r.paidAll) + ' جنيه'], ['المتبقي', fmt(r.remain) + ' جنيه'], ['المستلم', p.by || '']].filter(Boolean);
+  var body = '<div class="pr-head"><b>' + esc(S.set.shop || '') + '</b><span>إيصال استلام نقدية</span><span>رقم ' + esc(no) + '</span></div>' +
+    '<div class="pr-amt"><b>' + fmt(p.amount) + ' جنيه</b><span>' + esc(r.words) + '</span></div>' +
+    '<table class="pr-tb">' + rows.map(function(x){ return '<tr><th>' + x[0] + '</th><td>' + esc(String(x[1])) + '</td></tr>'; }).join('') + '</table>';
+  if (kind === 'thermal') return '<div class="pr-th">' + body + (qr ? '<div class="pr-qr">' + qrSvg(qr) + '<span>امسح الكود وتابع حسابك</span></div>' : '') + '<p class="pr-thanks">شكرًا لتعاملكم</p></div>';
+  var one = function(copy){ return '<div class="pr-a4">' + body + '<div class="pr-sign"><span>توقيع المستلم: ..................</span><span>' + copy + '</span></div>' +
+    (qr ? '<div class="pr-qr">' + qrSvg(qr) + '<span>تابع حسابك من الكود</span></div>' : '') + '</div>'; };
+  return '<div class="pr-a4page">' + one('نسخة العميل') + '<div class="pr-cut">✂ - - - - - - - - - - - - - - - - - - - - - - - - - - -</div>' + one('نسخة المحل') + '</div>';
+}
+var PAGE_CSS = { book: '@page{size:132mm 93mm;margin:0}', thermal: '@page{size:80mm auto;margin:3mm}', a4: '@page{size:A4;margin:12mm}' };
+function doPrint(kind, html){
+  if ($('printArea').parentNode !== document.body) document.body.appendChild($('printArea'));
+  $('printArea').innerHTML = html; $('pageStyle').textContent = PAGE_CSS[kind] || '';
+  document.body.classList.add('printing', 'print-' + kind);
+  var done = function(){ document.body.classList.remove('printing', 'print-book', 'print-thermal', 'print-a4'); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  setTimeout(function(){ window.print(); setTimeout(done, 1500); }, 60);
+}
+function printCardHtml(c, p){
+  var o = S.set.bkOff || {};
+  return '<div class="card print-card"><div class="c-top"><h2 style="margin:0">اطبع إيصال ' + fmt(p.amount) + ' جنيه</h2><button type="button" class="x" data-act="prClose" aria-label="قفل">×</button></div>' +
+    '<div class="seg" style="margin-top:10px"><button type="button" data-act="prDo" data-k="book" data-p="' + esc(p.id) + '">على الدفتر المكربن</button>' +
+    '<button type="button" data-act="prDo" data-k="thermal" data-p="' + esc(p.id) + '">طابعة حرارية 80مم</button><button type="button" data-act="prDo" data-k="a4" data-p="' + esc(p.id) + '">ورقة A4 (نسختين)</button></div>' +
+    '<p class="sub" style="margin:10px 0 0">الدفتر: في نافذة الطباعة اختار طابعة Brother، المقاس User Defined (93 × 132 مم)، الاتجاه Landscape، والتكبير 100% (Actual size). حط الإيصال في فتحة الورق اليدوي.</p>' +
+    (isOwner() ? '<details style="margin-top:8px"><summary>ظبط مكان الكتابة على الدفتر</summary><p class="sub">لو الكلام طالع مزحوم عن الخانات: اطبع «طباعة تجريبية» على ورقة عادية وحطها على الإيصال قصاد النور، وحرّك بالمليمتر. موجب = يمين / تحت.</p>' +
+      '<div class="two"><div class="field" style="margin:0"><label for="bk-x">يمين / شمال (مم)</label><input id="bk-x" type="number" step="0.5" value="' + (+o.x || 0) + '"></div><div class="field" style="margin:0"><label for="bk-y">تحت / فوق (مم)</label><input id="bk-y" type="number" step="0.5" value="' + (+o.y || 0) + '"></div></div>' +
+      '<div class="two" style="margin-top:8px"><button type="button" class="btn small block" style="margin:0" data-act="bkSave">حفظ</button><button type="button" class="btn small block ghost" style="margin:0" data-act="bkTest">طباعة تجريبية</button></div></details>' : '') + '</div>';
+}
 function lateText(c){
   var k = calc(c);
   return 'السلام عليكم يا ' + c.name + '، تذكير من ' + S.set.shop + ': متأخر عليك ' + fmt(k.late) + ' جنيه' +
@@ -743,23 +860,61 @@ function findC(id){
 function sortContracts(){ S.contracts.sort(function(a, b){ return a.n - b.n; }); }
 function fail(msg){ return function(){ toast(msg); }; }
 function contractBody(c){ var b = clone(c); delete b.pays; return b; }
+/* ---------- activity log: who changed or deleted what, and when ---------- */
+var SNAP = {};  // last known version of each contract, to describe what an edit changed
+var LOG_FIELDS = [['name', 'الاسم'], ['phone', 'الموبايل'], ['nid', 'الرقم القومي'], ['device', 'الجهاز'], ['total', 'إجمالي القسط'], ['months', 'الشهور'], ['cash', 'السعر الكاش'],
+  ['down', 'المقدم'], ['first', 'أول قسط'], ['sold', 'تاريخ البيع'], ['plan', 'خطة الأقساط'], ['cat', 'التصنيف'], ['gname', 'الضامن'], ['gphone', 'موبايل الضامن'],
+  ['notes', 'الملاحظات'], ['perms', 'الأذونات'], ['ext', 'الإضافات'], ['manualProfit', 'الربح اليدوي'], ['merged', 'حساب مجمع'], ['mergeSrc', 'الحسابات المربوطة']];
+function logVal(k, v){
+  if (v === undefined || v === null || v === '') return '—';
+  if (k === 'plan') return planStr(v);
+  if (Array.isArray(v)) return v.length + (k === 'ext' ? ' إضافة' : k === 'perms' ? ' إذن' : '');
+  if (typeof v === 'number') return fmt(v);
+  if (typeof v === 'boolean') return v ? 'آه' : 'لأ';
+  return String(v).slice(0, 60);
+}
+function contractDiff(a, b){
+  var out = [];
+  LOG_FIELDS.forEach(function(f){
+    var x = a[f[0]], y = b[f[0]];
+    if (JSON.stringify(x === undefined ? null : x) !== JSON.stringify(y === undefined ? null : y)) out.push(f[1] + ': ' + logVal(f[0], x) + ' ← ' + logVal(f[0], y));
+  });
+  return out;
+}
+function logAct(act, txt, n){
+  if (!S.user || !window.FB) return;
+  var d = { id: uid(), at: Date.now(), date: iso(today0()), act: act, txt: String(txt || '').slice(0, 900), by: S.user.name || '', byId: S.user.id };
+  if (n !== undefined && n !== null) d.n = n;
+  FB.setDoc('log/' + d.id, d).catch(function(){});
+  if (S.log) S.log.push(d);
+}
 function saveContract(c){
   c.rev = Date.now();
   clearTimeout(writeTimers[c.n]);
-  writeTimers[c.n] = setTimeout(function(){ FB.setDoc('contracts/' + c.n, contractBody(c)).catch(fail('مقدرتش أحفظ التعديل. اتأكد من النت وجرّب تاني.')); }, 300);
+  writeTimers[c.n] = setTimeout(function(){
+    var body = contractBody(c), old = SNAP[c.n];
+    if (old){ var df = contractDiff(JSON.parse(old), body); if (df.length) logAct('تعديل عقد', c.name + ' (#' + c.n + ')\n' + df.join('\n'), c.n); }
+    else logAct('عقد جديد', c.name + ' (#' + c.n + ') · إجمالي ' + fmt(c.total), c.n);
+    SNAP[c.n] = JSON.stringify(body);
+    FB.setDoc('contracts/' + c.n, body).catch(fail('مقدرتش أحفظ التعديل. اتأكد من النت وجرّب تاني.'));
+  }, 300);
   schedulePortal(c);
 }
 function savePay(p){
   FB.setDoc('payments/' + p.id, p).catch(fail('مقدرتش أحفظ الدفعة! جرّب تاني وتأكد إنها ظهرت.'));
   schedulePortal(findC(p.n));
 }
+function payDesc(p){ var c = findC(p.n); return fmt(p.amount) + ' جنيه بتاريخ ' + fmtISO(p.date) + ' · ' + (c ? c.name : '') + ' (#' + p.n + ')' + (p.by ? ' · سجّلها ' + p.by : ''); }
 function removePay(p){
+  logAct('مسح دفعة', payDesc(p), p.n);
   S.pays = S.pays.filter(function(x){ return x.id !== p.id; }); rebuildPayMap();
   FB.delDoc('payments/' + p.id).catch(fail('مقدرتش أمسح الدفعة.'));
   schedulePortal(findC(p.n));
 }
 function removeContract(c){
   var ps = payList(c).slice();
+  var pt = 0; ps.forEach(function(p){ pt += +p.amount || 0; });
+  logAct('مسح عقد', c.name + ' (#' + c.n + ') · إجمالي ' + fmt(c.total) + ' · اتمسح معاه ' + ps.length + ' دفعة بـ ' + fmt(pt), c.n);
   S.contracts = S.contracts.filter(function(x){ return x !== c; });
   S.pays = S.pays.filter(function(p){ return p.n !== c.n; }); rebuildPayMap();
   ps.forEach(function(p){ FB.delDoc('payments/' + p.id).catch(function(){}); });
@@ -806,7 +961,7 @@ function saveStaff(m){
 }
 function resetData(){
   unsubs.forEach(function(f){ try { f(); } catch(e){} }); unsubs = [];
-  S.contracts = []; S.pays = []; S.staff = []; S.payMap = {}; S.user = null; S.mode = 'pending'; S.note = '';
+  S.contracts = []; S.pays = []; S.staff = []; S.payMap = {}; S.user = null; S.mode = 'pending'; S.note = ''; S.logOn = false; S.log = null;
   S.cash = []; S.exps = []; S.drawers = {}; S.boxErr = false;
   S.moves = []; S.sups = []; S.invs = []; S.xchecks = {}; S.safeErr = false;
 }
@@ -881,6 +1036,18 @@ function enterStaff(em, d){
   unsubs.push(FB.onCol('safeMoves', syncArr('moves'), safeErr));
   unsubs.push(FB.onCol('suppliers', syncArr('sups'), safeErr));
   unsubs.push(FB.onCol('invoices', syncArr('invs'), safeErr));
+  S.logSub = function(){
+    if (S.logOn) return; S.logOn = true; S.log = [];
+    unsubs.push(FB.onCol('log', function(changes){
+      changes.forEach(function(ch){
+        if (ch.type === 'removed') return;
+        var d = clone(ch.data); d.id = ch.id;
+        var i = -1; for (var j = 0; j < S.log.length; j++) if (S.log[j].id === d.id){ i = j; break; }
+        if (i < 0) S.log.push(d); else S.log[i] = d;
+      });
+      if (S.view === 'rep' && S.repTab === 'log') safeRender();
+    }, function(){ S.log = S.log || []; S.logErr = true; safeRender(); }));
+  };
   unsubs.push(FB.onCol('xferChecks', function(changes){
     changes.forEach(function(ch){ if (ch.type === 'removed') delete S.xchecks[ch.id]; else S.xchecks[ch.id] = clone(ch.data); });
     safeRender();
@@ -895,6 +1062,7 @@ function enterStaff(em, d){
       var i = -1, j; for (j = 0; j < S.contracts.length; j++) if (String(S.contracts[j].n) === ch.id){ i = j; break; }
       if (ch.type === 'removed'){ if (i >= 0){ S.contracts.splice(i, 1); changed = true; } return; }
       var data = clone(ch.data);
+      SNAP[ch.id] = JSON.stringify(contractBody(data));
       if (i < 0){ S.contracts.push(data); changed = true; }
       else if ((data.rev || 0) > (S.contracts[i].rev || 0)){ S.contracts[i] = data; changed = true; }
     });
@@ -1079,6 +1247,7 @@ function xlPlanHtml(p){
 function applyXlPlan(){
   var p = S.xlPlan; if (!p || S.xlBusy) return;
   var nums = !$('xl-nums') || $('xl-nums').checked, ops = [], touched = [];
+  logAct('تحديث من الإكسل', (p.upd ? p.upd.length : 0) + ' عقد اتحدّث · ' + (p.newC ? p.newC.length : 0) + ' عقد جديد · ' + (p.payAdds || 0) + ' دفعة' + (nums ? ' · مع تحديث الأرقام' : ' · من غير تحديث الأرقام'));
   p.upd.forEach(function(u){
     var c = u.c, changed = false;
     Object.keys(u.set).forEach(function(k){ c[k] = u.set[k]; changed = true; });
@@ -1517,11 +1686,13 @@ function renderForm(){
 function payRowsHtml(c){
   var list = payList(c).slice().sort(function(a, b){ return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); });
   if (!list.length) return '<p class="empty" style="margin:0">لسه مفيش دفعات متسجلة.</p>';
-  return '<ul class="pay-list">' + list.map(function(p){
+  var pp = S.printFor && list.filter(function(x){ return x.id === S.printFor; })[0];
+  return (pp ? printCardHtml(c, pp) : '') + '<ul class="pay-list">' + list.map(function(p){
     var conf = S.confirm === 'dp:' + p.id;
     var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method && p.type !== DISC ? ' · ' + esc(p.method) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.type === DISC ? ' · <b style="color:var(--warn-ink)">خصم من صاحب المحل (مش فلوس، وبيتخصم من الربح)</b>' : '') + (p.carry ? ' · <b style="color:var(--accent)">ترحيل لحساب تاني (مش فلوس)</b>' : (p.id && autoCarries()[p.id] ? ' · <b style="color:var(--accent)">غالباً ترحيل لحساب مجمع (مش بيتحسب)</b>' : '')) + (p.note ? ' · ' + esc(p.note) : '');
     return '<li><div class="pi"><b>' + fmt(p.amount) + ' جنيه</b><small>' + sub + '</small></div>' +
-      (c.phone ? '<a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.phone, receiptText(c, p))) + '">إيصال</a>' : '') +
+      (!p.carry ? '<button type="button" class="btn small ghost" data-act="prOpen" data-p="' + esc(p.id) + '">طباعة</button>' : '') +
+      (c.phone ? '<a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.phone, receiptText(c, p))) + '">واتساب</a>' : '') +
       (isOwner() && p.type !== 'تسوية' ? '<button type="button" class="btn small ghost" data-act="payDisc" data-p="' + esc(p.id) + '">' + (p.type === DISC ? 'مش خصم' : 'خصم') + '</button>' : '') +
       (!isOwner() ? '' : conf ? '<button type="button" class="btn small danger" data-act="delPay" data-p="' + esc(p.id) + '">تأكيد المسح</button>' :
               '<button type="button" class="x" data-act="delPay" data-p="' + esc(p.id) + '" aria-label="امسح الدفعة">×</button>') + '</li>';
@@ -2073,6 +2244,64 @@ function profitHtml(rows){
     noCash.slice(0, 40).map(function(r){ return '<li><div class="pi"><b>' + esc(r.c.name) + '</b><small>#' + r.c.n + '</small></div><button type="button" class="btn small ghost" data-act="open" data-id="' + r.c.n + '">فتح</button></li>'; }).join('') + '</ul></div>';
   return h;
 }
+/* ---------- backup ---------- */
+function backupDue(){ var l = S.set.lastBackup; return !l || (Date.now() - l) > 7 * 86400000; }
+function backupHtml(){
+  var l = S.set.lastBackup;
+  return '<div class="card"><h2>نسخة احتياطية</h2><p class="sub" style="margin-top:0">نزّل نسخة من كل البيانات على الموبايل أو الكمبيوتر. لو حصل أي حاجة (مسح بالغلط، مشكلة في الحساب) البيانات تفضل معاك. اعملها مرة في الأسبوع على الأقل.</p>' +
+    (l ? '<p class="sub">آخر نسخة: ' + fmtISO(iso(new Date(l))) + '</p>' : '<p class="note" style="margin:0 0 10px">لسه مفيش ولا نسخة اتعملت.</p>') +
+    '<button type="button" class="btn primary block" data-act="bkXlsx">نزّل نسخة إكسل</button>' +
+    '<button type="button" class="btn block" style="margin-bottom:0" data-act="bkJson">نزّل نسخة كاملة (JSON)</button>' +
+    '<p class="sub" style="margin:8px 0 0">ملف الإكسل للقراية والمراجعة: كل قسم في شيت. ملف JSON نسخة كاملة بكل التفاصيل، احتفظ بيه في مكان آمن (Google Drive مثلاً).</p></div>';
+}
+function bkDownload(name, blob){
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(function(){ URL.revokeObjectURL(a.href); a.remove(); }, 2000);
+}
+function bkMark(){ S.set.lastBackup = Date.now(); saveSettings(); logAct('نسخة احتياطية', 'اتنزلت نسخة'); renderAll(); }
+function bkData(){
+  return { app: 'aqsat', made: new Date().toISOString(), contracts: S.contracts, payments: S.pays, cashSales: S.cash, expenses: S.exps, drawer: S.drawers,
+    safeMoves: S.moves, suppliers: S.sups, invoices: S.invs, xferChecks: S.xchecks, settings: S.set, staff: S.staff };
+}
+function bkXlsx(){
+  toast('بجهز الملف...');
+  import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs').then(function(X){
+    var wb = X.utils.book_new(), add = function(name, rows){ var ws = X.utils.json_to_sheet(rows.length ? rows : [{ '': 'مفيش بيانات' }]); ws['!views'] = [{ RTL: true }]; X.utils.book_append_sheet(wb, ws, name); };
+    add('العقود', S.contracts.map(function(c){ var k = calc(c); return { 'رقم': c.n, 'الاسم': c.name, 'الموبايل': c.phone || '', 'الجهاز': c.device || '', 'التصنيف': c.cat || '', 'تاريخ البيع': c.sold || '', 'السعر الكاش': +c.cash || 0, 'المقدم': +c.down || 0,
+      'إجمالي القسط': +c.total || 0, 'الشهور': +c.months || 0, 'الخطة': c.plan ? planStr(c.plan) : '', 'أول قسط': c.first || '', 'اتدفع': k.paid, 'المتأخر': k.late, 'الباقي': k.rem, 'الإضافات': k.extras, 'الحالة': k.status,
+      'الضامن': c.gname || '', 'موبايل الضامن': c.gphone || '', 'ملاحظات': c.notes || '' }; }));
+    add('الدفعات', S.pays.slice().sort(function(a, b){ return a.date < b.date ? -1 : 1; }).map(function(p){ var c = findC(p.n); return { 'التاريخ': p.date, 'رقم العقد': p.n, 'العميل': c ? c.name : '', 'المبلغ': +p.amount || 0, 'منها إضافات': +p.extra || 0,
+      'الطريقة': p.method || '', 'منها تحويل': +p.xfer || 0, 'النوع': p.carry ? 'ترحيل' : (p.type || 'قسط'), 'سجّلها': p.by || '', 'ملاحظة': p.note || '' }; }));
+    add('بيع كاش', S.cash.map(function(x){ return { 'التاريخ': x.date, 'النوع': x.type || '', 'الصنف': x.item || '', 'المبلغ': +x.amount || 0, 'الطريقة': x.method || '', 'منها تحويل': +x.xfer || 0, 'سجّلها': x.by || '' }; }));
+    add('المصروفات', S.exps.map(function(x){ return { 'التاريخ': x.date, 'البند': x.cat || '', 'المبلغ': +x.amount || 0, 'ملاحظة': x.note || '', 'سجّلها': x.by || '' }; }));
+    add('تقفيل الدرج', closedDays().sort().map(function(d){ var w = S.drawers[d]; return { 'اليوم': d, 'المفروض': boxDay(d).expected, 'المعدود': +w.counted || 0, 'اتساب': +w.left || 0, 'الفرق': round2((+w.counted || 0) - boxDay(d).expected), 'قفّله': w.by || '' }; }));
+    add('حركة الخزنة', S.moves.map(function(m){ return { 'التاريخ': m.date, 'النوع': kindOf(m.kind)[1], 'المبلغ': +m.amount || 0, 'من': accName(m.from), 'إلى': accName(m.to), 'الشخص': m.person || '', 'ملاحظة': m.note || '', 'سجّلها': m.by || '' }; }));
+    add('التجار', S.sups.map(function(x){ var a = supAccount(x.id); return { 'التاجر': x.name, 'الموبايل': x.phone || '', 'عليك له': a.bal }; }));
+    add('الفواتير', S.invs.map(function(v){ return { 'التاريخ': v.date, 'التاجر': (supById(v.sup) || {}).name || '', 'المبلغ': +v.amount || 0, 'كاش': +v.cash || 0, 'تحويل': +v.xfer || 0, 'ملاحظة': v.note || '' }; }));
+    var out = X.write(wb, { bookType: 'xlsx', type: 'array' });
+    bkDownload('نسخة-الأقساط-' + iso(today0()) + '.xlsx', new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+    bkMark();
+  }).catch(function(){ toast('مقدرتش أجهز ملف الإكسل. اتأكد من النت، أو نزّل نسخة JSON.'); });
+}
+function bkJson(){
+  bkDownload('نسخة-الأقساط-' + iso(today0()) + '.json', new Blob([JSON.stringify(bkData())], { type: 'application/json' }));
+  bkMark();
+}
+/* ---------- log view ---------- */
+function logHtml(){
+  if (!S.log) return '<p class="loading">جاري تحميل السجل...</p>';
+  var who = {}, l = S.log.slice().sort(function(a, b){ return b.at - a.at; });
+  l.forEach(function(x){ who[x.by] = 1; });
+  if (S.logBy) l = l.filter(function(x){ return x.by === S.logBy; });
+  var h = '<div class="card"><h2>سجل التعديلات</h2><p class="sub" style="margin-top:0">كل تعديل في عقد، وكل مسح لدفعة أو بيعة أو مصروف أو حركة، وتقفيل الدرج: مين عمله وإمتى. السجل مينفعش يتعدّل ولا يتمسح.</p>' +
+    '<div class="filters" style="margin:0"><button type="button" data-act="logBy" data-f="" aria-pressed="' + !S.logBy + '">الكل</button>' + Object.keys(who).map(function(w){ return '<button type="button" data-act="logBy" data-f="' + esc(w) + '" aria-pressed="' + (S.logBy === w) + '">' + esc(w) + '</button>'; }).join('') + '</div></div>';
+  if (!l.length) return h + '<p class="empty">لسه مفيش حاجة في السجل.</p>';
+  return h + '<div class="card"><ul class="tl">' + l.slice(0, 300).map(function(x){
+    var dt = new Date(x.at), tm = ('0' + dt.getHours()).slice(-2) + ':' + ('0' + dt.getMinutes()).slice(-2);
+    return '<li' + (x.n ? ' data-act="open" data-id="' + x.n + '" role="button" tabindex="0" style="cursor:pointer"' : '') + '><b>' + esc(x.act) + '</b><small>' + fmtISO(iso(dt)) + ' ' + tm + ' · ' + esc(x.by || '') + '</small>' +
+      '<small style="white-space:pre-line;color:var(--ink)">' + esc(x.txt || '') + '</small></li>';
+  }).join('') + '</ul></div>';
+}
 function renderRep(){
   var h = tabs('rep');
   if (S.mode === 'pending') return h + '<p class="loading">جاري التحميل...</p>';
@@ -2082,9 +2311,12 @@ function renderRep(){
     return { c: c, k: k };
   });
   var tab = S.repTab || 'dash';
-  var tl = [['dash', 'لوحة التحكم'], ['profit', 'الجرد والأرباح'], ['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء']];
+  var tl = [['dash', 'لوحة التحكم'], ['profit', 'الجرد والأرباح'], ['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء'], ['log', 'سجل التعديلات'], ['bk', 'نسخة احتياطية']];
   h += '<div class="filters">' + tl.map(function(t){ return '<button type="button" data-act="repTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
 
+  if (tab === 'log'){ if (S.logSub) S.logSub(); return h + (S.logErr ? '<p class="note">السجل محتاج تحديث قواعد Firebase.</p>' : '') + logHtml(); }
+  if (tab === 'bk'){ return h + backupHtml(); }
+  if (tab === 'dash' && backupDue()) h += '<p class="note">بقالك أسبوع من غير نسخة احتياطية. <button type="button" class="btn small" style="margin:0 6px" data-act="repTab" data-f="bk">اعمل نسخة</button></p>';
   if (tab === 'dash') h += dashHtml(rows);
   if (tab === 'profit') h += profitHtml(rows);
   if (tab === 'month'){
@@ -2630,6 +2862,8 @@ $('main').addEventListener('click', function(e){
     var key = act + ':' + btn.dataset.p;
     if (S.confirm !== key){ S.confirm = key; renderAll(); return; }
     var coll = act === 'delCash' ? 'cashSales' : 'expenses', arrK = act === 'delCash' ? 'cash' : 'exps';
+    var gone = S[arrK].filter(function(x){ return x.id === btn.dataset.p; })[0];
+    if (gone) logAct(act === 'delCash' ? 'مسح بيعة' : 'مسح مصروف', fmt(gone.amount) + ' جنيه · ' + (gone.item || gone.cat || '') + ' · ' + fmtISO(gone.date) + (gone.by ? ' · سجّلها ' + gone.by : ''));
     S[arrK] = S[arrK].filter(function(x){ return x.id !== btn.dataset.p; });
     FB.delDoc(coll + '/' + btn.dataset.p).catch(fail('مقدرتش أمسح.'));
     S.confirm = null; renderAll(); toast('اتمسح'); return;
@@ -2641,6 +2875,7 @@ $('main').addEventListener('click', function(e){
     if (lf > cnt){ toast('الفكة أكبر من الموجود'); return; }
     var r0 = boxDay(S.bday);
     var dw = { date: S.bday, counted: round2(cnt), left: round2(lf), expected: r0.expected, by: S.user.name, byId: S.user.id, at: Date.now() };
+    logAct(isClosed(S.drawers[S.bday]) ? 'تعديل تقفيل الدرج' : 'تقفيل الدرج', fmtISO(S.bday) + ' · المعدود ' + fmt(cnt) + ' · المفروض ' + fmt(r0.expected) + ' · اتساب ' + fmt(lf));
     if (S.drawers[S.bday] && S.drawers[S.bday].spots) dw.spots = S.drawers[S.bday].spots;
     S.drawers[S.bday] = dw; S.confirm = null;
     FB.setDoc('drawer/' + S.bday, dw).catch(fail('مقدرتش أحفظ التقفيل! اتأكد من النت.')); renderAll(); toast('اتقفل اليوم'); return;
@@ -2685,6 +2920,9 @@ $('main').addEventListener('click', function(e){
     if (!isOwner()) return;
     var dk = act + ':' + btn.dataset.p;
     if (S.confirm !== dk){ S.confirm = dk; renderAll(); return; }
+    var gm = S.moves.filter(function(x){ return x.id === btn.dataset.p; })[0], gi = S.invs.filter(function(x){ return x.id === btn.dataset.p; })[0];
+    if (act === 'delMove' && gm) logAct('مسح حركة خزنة', kindOf(gm.kind)[1] + ' · ' + fmt(gm.amount) + ' جنيه · ' + fmtISO(gm.date) + (gm.by ? ' · سجّلها ' + gm.by : ''));
+    if (act !== 'delMove' && gi) logAct('مسح فاتورة', fmt(gi.amount) + ' جنيه · ' + ((supById(gi.sup) || {}).name || '') + ' · ' + fmtISO(gi.date));
     if (act === 'delMove'){ S.moves = S.moves.filter(function(x){ return x.id !== btn.dataset.p; }); FB.delDoc('safeMoves/' + btn.dataset.p).catch(fail('مقدرتش أمسح.')); }
     else { S.invs = S.invs.filter(function(x){ return x.id !== btn.dataset.p; }); FB.delDoc('invoices/' + btn.dataset.p).catch(fail('مقدرتش أمسح.')); }
     S.confirm = null; renderAll(); toast('اتمسح'); return;
@@ -2715,6 +2953,9 @@ $('main').addEventListener('click', function(e){
     S.drawers[S.bday] = dd; FB.setDoc('drawer/' + S.bday, dd).catch(fail('مقدرتش أحفظ العدّ.'));
     var df2 = round2(sc - ex2); renderAll(); toast(Math.abs(df2) < 0.5 ? 'الدرج مظبوط' : df2 > 0 ? 'زيادة ' + fmt(df2) + ': فيه بيعة ما اتسجلتش؟' : 'عجز ' + fmt(-df2)); return;
   }
+  if (act === 'bkXlsx'){ if (isOwner()) bkXlsx(); return; }
+  if (act === 'bkJson'){ if (isOwner()) bkJson(); return; }
+  if (act === 'logBy'){ S.logBy = btn.dataset.f; renderAll(); return; }
   if (act === 'addD2s'){
     if (!isOwner()) return;
     var da = numIn('d2s-amt'); if (!da){ toast('اكتب المبلغ'); return; }
@@ -2727,6 +2968,7 @@ $('main').addEventListener('click', function(e){
   if (act === 'saveOpen'){
     if (!isOwner()) return;
     var od = $('op-date').value; if (!od){ toast('اختار اليوم'); return; }
+    logAct('رصيد بداية الخزنة', 'خزنة ' + ($('op-safe').value || 0) + ' · فودافون ' + ($('op-voda').value || 0) + ' · إنستا ' + ($('op-insta').value || 0));
     S.set.acctOpen = { safe: { amount: round2(parseFloat($('op-safe').value) || 0), date: od }, voda: { amount: round2(parseFloat($('op-voda').value) || 0), date: od },
                        insta: { amount: round2(parseFloat($('op-insta').value) || 0), date: od } };
     saveSettings(); renderAll(); toast('اتحفظ رصيد البداية'); return;
@@ -2815,12 +3057,24 @@ $('main').addEventListener('click', function(e){
     var p = { id: uid(), n: c.n, date: date, amount: round2(amt), extra: ex, method: type === DISC ? '' : $('pay-method').value, type: type === 'تسوية' || type === DISC ? type : '',
               by: S.user.name, byId: S.user.id, note: $('pay-note').value.trim() };
     if (sp.xfer && type !== DISC){ p.xfer = sp.xfer; p.xferTo = sp.xferTo; }
+    if (type !== DISC) S.printFor = p.id;
     S.pays.push(p); rebuildPayMap(); S.justPaid = p.id; S.confirm = null; savePay(p); renderAll();
     toast(calc(c).rem <= 0 ? 'اتسجلت. العميل خلّص كل الأقساط' : 'اتسجلت الدفعة');
+  } else if (act === 'prOpen'){ S.printFor = btn.dataset.p; renderAll();
+    var pc = document.querySelector('.print-card'); if (pc) pc.scrollIntoView({ block: 'center' });
+  } else if (act === 'prClose'){ S.printFor = null; renderAll();
+  } else if (act === 'prDo'){
+    var pr = payList(c).filter(function(x){ return x.id === btn.dataset.p; })[0]; if (!pr) return;
+    ensureRecNo(pr); doPrint(btn.dataset.k, receiptHtml(btn.dataset.k, c, pr));
+  } else if (act === 'bkSave' || act === 'bkTest'){
+    if (!isOwner()) return;
+    S.set.bkOff = { x: parseFloat($('bk-x').value) || 0, y: parseFloat($('bk-y').value) || 0 }; saveSettings();
+    if (act === 'bkTest') doPrint('book', bookletHtml({}, true)); else toast('اتحفظ');
   } else if (act === 'payDisc'){
     if (!isOwner()) return;
     var dp = payList(c).filter(function(x){ return x.id === btn.dataset.p; })[0]; if (!dp) return;
     if (dp.type === DISC){ dp.type = ''; } else { dp.type = DISC; delete dp.xfer; }
+    logAct(dp.type === DISC ? 'دفعة اتعلّمت خصم' : 'دفعة رجعت عادية', payDesc(dp), dp.n);
     savePay(dp); renderAll(); toast(dp.type === DISC ? 'اتعلّمت خصم' : 'رجعت دفعة عادية');
   } else if (act === 'delPay'){
     if (!isOwner()) return;
@@ -3006,9 +3260,18 @@ $('back').addEventListener('click', function(){
   else nav(S.fromTop || 'list');
 });
 
+/* ---------- offline: Firestore keeps everything on the phone and sends it when the connection is back ---------- */
+function netBanner(){
+  var b = $('net'); if (!b){ b = document.createElement('div'); b.id = 'net'; b.className = 'netbar'; b.setAttribute('role', 'status'); document.body.appendChild(b); }
+  if (navigator.onLine){ if (!b.hidden && b.dataset.was === 'off'){ b.textContent = 'النت رجع، وكل اللي اتسجل اترفع'; b.dataset.was = 'on'; setTimeout(function(){ b.hidden = true; }, 3500); } else b.hidden = true; }
+  else { b.hidden = false; b.dataset.was = 'off'; b.textContent = 'مفيش نت: كمّل تسجيل عادي، كل حاجة بتتحفظ على الموبايل وهتترفع لوحدها أول ما النت يرجع.'; }
+}
+window.addEventListener('online', netBanner); window.addEventListener('offline', netBanner);
+
 /* ---------- start ---------- */
 $('who').addEventListener('click', logout);
 route();
+netBanner();
 if (window.FB) initAuth(); else window.addEventListener('fb-ready', initAuth);
 setTimeout(function(){ if (S.auth === 'wait' && !window.FB){ S.auth = 'nofb'; renderAll(); } }, 8000);
 })();
