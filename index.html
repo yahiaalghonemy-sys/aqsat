@@ -1753,7 +1753,7 @@ function creditHtml(d){
     }).join('') + '</ul></div>';
 }
 /* ---------- customer papers: ID card and contract photos, compressed and kept with the customer ---------- */
-var PHOTO_KINDS = ['البطاقة (وش)', 'البطاقة (ضهر)', 'العقد', 'إيصال الأمانة', 'بطاقة الضامن', 'أخرى'];
+var PHOTO_KINDS = ['البطاقة (وش)', 'البطاقة (ضهر)', 'البطاقة (وش وضهر)', 'العقد', 'إيصال الأمانة', 'بطاقة الضامن', 'أخرى'];
 function photosFor(n){
   S.photos = S.photos || {};
   if (!S.photos[n] && window.FB && FB.onQuery){
