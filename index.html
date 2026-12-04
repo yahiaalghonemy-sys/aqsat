@@ -1658,7 +1658,7 @@ function renderDay(){
   if (list.length){
     h += '<div class="card"><h2>الدفعات</h2><ul class="tl">' + list.map(function(p){
       var c = findC(p.n);
-      return '<li><b>' + fmt(p.amount) + ' جنيه · ' + esc(c ? c.name : 'عقد ' + p.n) + '</b><small>#' + p.n + (p.by ? ' · ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) + (p.method === SPLIT ? ' (تحويل ' + fmt(p.xfer) + ')' : '') : '') + '</small></li>';
+      return '<li' + (c ? ' data-act="open" data-id="' + c.n + '" role="button" tabindex="0" style="cursor:pointer"' : '') + '><b>' + fmt(p.amount) + ' جنيه · ' + esc(c ? c.name : 'عقد ' + p.n) + '</b><small>#' + p.n + (p.by ? ' · ' + esc(p.by) : '') + (p.method ? ' · ' + esc(p.method) + (p.method === SPLIT ? ' (تحويل ' + fmt(p.xfer) + ')' : '') : '') + '</small></li>';
     }).join('') + '</ul></div>';
     h += '<button type="button" class="btn small" data-act="copyDay">نسخ تقرير اليوم</button>';
   }
@@ -2507,6 +2507,9 @@ var TOP_VIEWS = { list: 1, day: 1, box: 1, safe: 1, rep: 1, staff: 1 }, scrollMe
 function viewKey(){ return TOP_VIEWS[S.view] ? S.view : S.view + ':' + (S.curId || ''); }
 function route(){
   if (lastKey) scrollMem[lastKey] = window.scrollY || 0;
+  // remember which main tab a customer was opened from, so «رجوع» goes back there (with its sub-tab and scroll)
+  var prevView = S.view;
+  if (TOP_VIEWS[prevView]) S.fromTop = prevView;
   var h = getHash() || memHash, m;
   if ((m = /^c-([a-z0-9]+)$/.exec(h))){ S.view = 'detail'; S.curId = m[1]; }
   else if ((m = /^edit-([a-z0-9]+)$/.exec(h))){ S.view = 'edit'; S.curId = m[1]; }
@@ -2515,7 +2518,7 @@ function route(){
   else if (h === 'day'){ S.view = 'day'; S.curId = null; }
   else if (h === 'box'){ S.view = 'box'; S.curId = null; }
   else if (h === 'safe'){ S.view = 'safe'; S.curId = null; }
-  else if (h === 'rep'){ S.view = 'rep'; S.curId = null; S.limit = 60; }
+  else if (h === 'rep'){ S.view = 'rep'; S.curId = null; if (TOP_VIEWS[prevView]) S.limit = 60; }
   else if (h === 'staff'){ S.view = 'staff'; S.curId = null; }
   else { S.view = 'list'; S.curId = null; S.draft = null; }
   S.confirm = null;
@@ -2909,7 +2912,7 @@ $('main').addEventListener('click', function(e){
   } else if (act === 'delC'){
     if (!isOwner()) return;
     if (S.confirm !== 'delC'){ S.confirm = 'delC'; renderAll(); return; }
-    removeContract(c); S.confirm = null; nav('list'); toast('اتمسح العقد');
+    removeContract(c); S.confirm = null; nav(S.fromTop || 'list'); toast('اتمسح العقد');
   }
 });
 $('main').addEventListener('input', function(e){
@@ -2999,7 +3002,8 @@ $('main').addEventListener('change', function(e){
 });
 $('main').addEventListener('focusout', function(){ setTimeout(function(){ if (needRender) safeRender(); }, 0); });
 $('back').addEventListener('click', function(){
-  if (S.view === 'edit' && S.curId) nav('c-' + S.curId); else nav('list');
+  if (S.view === 'edit' && S.curId) nav('c-' + S.curId);
+  else nav(S.fromTop || 'list');
 });
 
 /* ---------- start ---------- */
