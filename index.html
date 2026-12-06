@@ -376,6 +376,21 @@ a{color:var(--accent)}
 .pgrid figcaption{font-size:.75rem;color:var(--muted);text-align:center;margin-top:3px}
 .pview{position:fixed;inset:0;z-index:20;background:rgba(5,10,20,.92);display:flex;flex-direction:column;justify-content:center;gap:12px;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
 .pview img{max-width:100%;max-height:78vh;object-fit:contain;margin:0 auto;border-radius:8px;background:#fff}
+/* camera with a card frame */
+.cam{position:fixed;inset:0;z-index:30;background:#000;overflow:hidden}
+.cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cam-frame{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);width:min(88vw,calc(70vh * 1.585));aspect-ratio:85.6/54;border-radius:12px;
+  box-shadow:0 0 0 9999px rgba(0,0,0,.6);border:2px solid #fff}
+.cam-frame span{position:absolute;inset:-2px;border-radius:12px;
+  background:linear-gradient(#7ef0ad,#7ef0ad) top left/26px 4px no-repeat,linear-gradient(#7ef0ad,#7ef0ad) top left/4px 26px no-repeat,
+  linear-gradient(#7ef0ad,#7ef0ad) top right/26px 4px no-repeat,linear-gradient(#7ef0ad,#7ef0ad) top right/4px 26px no-repeat,
+  linear-gradient(#7ef0ad,#7ef0ad) bottom left/26px 4px no-repeat,linear-gradient(#7ef0ad,#7ef0ad) bottom left/4px 26px no-repeat,
+  linear-gradient(#7ef0ad,#7ef0ad) bottom right/26px 4px no-repeat,linear-gradient(#7ef0ad,#7ef0ad) bottom right/4px 26px no-repeat}
+.cam-tip{position:absolute;left:16px;right:16px;top:calc(44% + min(88vw,calc(70vh * 1.585)) / 3.17 + 18px);color:#fff;text-align:center;font-size:.95rem;margin:0}
+.cam-bar{position:absolute;left:0;right:0;bottom:0;display:flex;align-items:center;justify-content:space-between;padding:18px 20px calc(22px + env(safe-area-inset-bottom))}
+.cam-bar .btn{background:rgba(255,255,255,.15);color:#fff;border-color:transparent;width:76px;margin:0}
+.cam-shot{width:74px;height:74px;border-radius:50%;border:5px solid #fff;background:#fff;box-shadow:inset 0 0 0 3px #000;cursor:pointer}
+.cam-shot:active{transform:scale(.94)}
 /* ===== printing ===== */
 #printArea{display:none}
 @media print{
@@ -1838,13 +1853,132 @@ function photosHtml(c){
     return '<figure><button type="button" class="pthumb" data-act="photoView" data-p="' + esc(x.id) + '"><img src="' + x.data + '" alt="' + esc(x.kind) + '" loading="lazy"></button><figcaption>' + esc(x.kind) + '</figcaption></figure>';
   }).join('') + '</div>';
   h += '<div class="pay-form" style="margin-top:10px"><div class="field wide" style="margin:0"><label for="ph-kind">نوع الصورة</label><select id="ph-kind">' + opts(PHOTO_KINDS, PHOTO_KINDS[0]) + '</select></div></div>' +
-    '<div class="two"><label class="btn block primary" style="margin:0;text-align:center;cursor:pointer">صوّر بالكاميرا<input type="file" accept="image/*" capture="environment" data-s="photo" hidden></label>' +
-    '<label class="btn block" style="margin:0;text-align:center;cursor:pointer">اختار من المعرض<input type="file" accept="image/*" multiple data-s="photo" hidden></label></div>' +
+    '<button type="button" class="btn block primary" style="margin:0 0 8px" data-act="camOpen">صوّر البطاقة بإطار على مقاسها</button>' +
+    '<label class="btn block" style="margin:0 0 8px;text-align:center;cursor:pointer">سكانر: ملف فيه الوش والضهر (يتقصوا لوحدهم)<input type="file" accept="image/*" data-s="scan" hidden></label>' +
+    '<div class="two"><label class="btn block ghost" style="margin:0;text-align:center;cursor:pointer">صوّر عادي<input type="file" accept="image/*" capture="environment" data-s="photo" hidden></label>' +
+    '<label class="btn block ghost" style="margin:0;text-align:center;cursor:pointer">اختار من المعرض<input type="file" accept="image/*" multiple data-s="photo" hidden></label></div>' +
     (S.photoErr ? '<p class="note">الصور محتاجة تحديث قواعد Firebase.</p>' : '') + '<p class="sub" style="margin:8px 0 0">الصورة بتتصغّر قبل ما تترفع، عشان النت والمساحة.</p></details></div>';
+  h += camHtml() + scanPrevHtml();
   var v = S.photoView && ph.filter(function(x){ return x.id === S.photoView; })[0];
   if (v) h += '<div class="pview" role="dialog" aria-label="' + esc(v.kind) + '"><img src="' + v.data + '" alt="' + esc(v.kind) + '"><div class="two"><button type="button" class="btn block" style="margin:0" data-act="photoClose">قفل</button>' +
     (isOwner() ? '<button type="button" class="btn block' + (S.confirm === 'ph:' + v.id ? ' danger' : ' ghost') + '" style="margin:0" data-act="photoDel" data-p="' + esc(v.id) + '">' + (S.confirm === 'ph:' + v.id ? 'تأكيد المسح' : 'مسح الصورة') + '</button>' : '') + '</div></div>';
   return h;
+}
+/* ---------- ID card helpers: camera with a card-sized frame, and auto-cropping a scanned page with both sides ---------- */
+var CARD_RATIO = 85.6 / 54;  // national ID card
+function canvasJpeg(cv){
+  var q = 0.8, out = cv.toDataURL('image/jpeg', q);
+  while (out.length > 700000 && q > 0.35){ q -= 0.1; out = cv.toDataURL('image/jpeg', q); }
+  return out;
+}
+function fitCanvas(src, sx, sy, sw, sh, maxW){
+  var sc = Math.min(1, maxW / sw), cv = document.createElement('canvas');
+  cv.width = Math.round(sw * sc); cv.height = Math.round(sh * sc);
+  cv.getContext('2d').drawImage(src, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
+  return cv;
+}
+function stackCards(parts){
+  // front on top, back underneath, same width, a white gap between
+  var W = 1000, gap = 24, hs = parts.map(function(p){ return Math.round(p.height * W / p.width); });
+  var cv = document.createElement('canvas'); cv.width = W; cv.height = hs.reduce(function(a, b){ return a + b; }, 0) + gap * (parts.length - 1);
+  var g = cv.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+  var y = 0; parts.forEach(function(p, i){ g.drawImage(p, 0, y, W, hs[i]); y += hs[i] + gap; });
+  return cv;
+}
+function findCards(img){
+  // scanner bed is near-white: mark "ink" pixels on a small copy, close small holes, and take the two biggest blobs
+  var SW = 360, sc = SW / img.width, SH = Math.max(1, Math.round(img.height * sc));
+  var cv = document.createElement('canvas'); cv.width = SW; cv.height = SH;
+  var g = cv.getContext('2d'); g.drawImage(img, 0, 0, SW, SH);
+  var px = g.getImageData(0, 0, SW, SH).data, m = new Uint8Array(SW * SH);
+  for (var i = 0; i < SW * SH; i++){
+    var r = px[i * 4], gg = px[i * 4 + 1], b = px[i * 4 + 2], mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+    m[i] = (mx < 215 || mx - mn > 28) ? 1 : 0;
+  }
+  var R = 3, d = new Uint8Array(SW * SH);  // dilate
+  for (var y = 0; y < SH; y++) for (var x = 0; x < SW; x++){
+    if (!m[y * SW + x]) continue;
+    for (var yy = Math.max(0, y - R); yy <= Math.min(SH - 1, y + R); yy++) for (var xx = Math.max(0, x - R); xx <= Math.min(SW - 1, x + R); xx++) d[yy * SW + xx] = 1;
+  }
+  var seen = new Uint8Array(SW * SH), boxes = [], st = [];
+  for (var s0 = 0; s0 < SW * SH; s0++){
+    if (!d[s0] || seen[s0]) continue;
+    var x0 = SW, y0 = SH, x1 = 0, y1 = 0, n = 0; st.length = 0; st.push(s0); seen[s0] = 1;
+    while (st.length){
+      var q = st.pop(), qx = q % SW, qy = (q - qx) / SW; n++;
+      if (qx < x0) x0 = qx; if (qx > x1) x1 = qx; if (qy < y0) y0 = qy; if (qy > y1) y1 = qy;
+      var nb = [q - 1, q + 1, q - SW, q + SW];
+      for (var k = 0; k < 4; k++){ var v = nb[k]; if (v < 0 || v >= SW * SH || seen[v] || !d[v]) continue; if ((k === 0 && qx === 0) || (k === 1 && qx === SW - 1)) continue; seen[v] = 1; st.push(v); }
+    }
+    var bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    if (bw * bh > SW * SH * 0.03 && bw > SW * 0.15 && bh > SH * 0.05) boxes.push({ x: x0, y: y0, w: bw, h: bh, a: bw * bh });
+  }
+  boxes.sort(function(a, b){ return b.a - a.a; });
+  boxes = boxes.slice(0, 2);
+  // one blob only and it looks like two cards stacked: split it at the middle
+  if (boxes.length === 1){ var bx = boxes[0]; if (bx.h / bx.w > 1.05) boxes = [{ x: bx.x, y: bx.y, w: bx.w, h: Math.floor(bx.h / 2) }, { x: bx.x, y: bx.y + Math.ceil(bx.h / 2), w: bx.w, h: Math.floor(bx.h / 2) }]; }
+  boxes.sort(function(a, b){ return Math.abs(a.y - b.y) > Math.min(a.h, b.h) / 2 ? a.y - b.y : b.x - a.x; });  // top first; side by side: right first
+  return boxes.map(function(b){
+    var pad = 4 / sc, X = Math.max(0, b.x / sc - pad), Y = Math.max(0, b.y / sc - pad);
+    return { x: X, y: Y, w: Math.min(img.width - X, b.w / sc + 2 * pad), h: Math.min(img.height - Y, b.h / sc + 2 * pad) };
+  });
+}
+function scanToCards(file, cb){
+  var fr = new FileReader();
+  fr.onload = function(){
+    var img = new Image();
+    img.onload = function(){
+      var bs = findCards(img), whole = canvasJpeg(fitCanvas(img, 0, 0, img.width, img.height, 1400));
+      if (!bs.length) return cb(null, whole);
+      var parts = bs.map(function(b){ return fitCanvas(img, b.x, b.y, b.w, b.h, 1000); });
+      cb(canvasJpeg(stackCards(parts)), whole, bs.length);
+    };
+    img.onerror = function(){ toast('الملف ده مش صورة. لو السكانر بيطلّع PDF، خليه يحفظ JPG.'); };
+    img.src = fr.result;
+  };
+  fr.readAsDataURL(file);
+}
+/* camera with a frame the size of the card */
+var CAM = null;
+function camHtml(){
+  if (!S.cam) return '';
+  var both = S.cam.kind === 'البطاقة (وش وضهر)', step = S.cam.shots.length;
+  return '<div class="cam" role="dialog" aria-label="تصوير البطاقة"><video id="camv" autoplay playsinline muted></video><div class="cam-frame" id="camf"><span></span></div>' +
+    '<p class="cam-tip">' + (both ? (step ? 'دلوقتي <b>ضهر</b> البطاقة' : 'الأول <b>وش</b> البطاقة') : esc(S.cam.kind)) + ': خلّي البطاقة مالية الإطار ومفيش انعكاس نور عليها</p>' +
+    '<div class="cam-bar"><button type="button" class="btn" data-act="camClose">إلغاء</button><button type="button" class="cam-shot" data-act="camShot" aria-label="صوّر"></button><span style="width:76px"></span></div></div>';
+}
+function camStart(){
+  var v = $('camv'); if (!v) return;
+  if (CAM){ v.srcObject = CAM; return; }
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia){ toast('الموبايل مش سامح بالكاميرا هنا. استخدم «صوّر عادي».'); S.cam = null; renderAll(); return; }
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }).then(function(st){
+    CAM = st; var vv = $('camv'); if (vv) vv.srcObject = st;
+  }).catch(function(){ toast('محتاج تسمح للتطبيق باستخدام الكاميرا من إعدادات المتصفح.'); S.cam = null; renderAll(); });
+}
+function camStop(){ if (CAM){ CAM.getTracks().forEach(function(t){ t.stop(); }); CAM = null; } }
+function camGrab(){
+  var v = $('camv'), f = $('camf'); if (!v || !v.videoWidth) return null;
+  var vr = v.getBoundingClientRect(), fr = f.getBoundingClientRect();
+  // the video fills the screen with object-fit: cover, so map the frame from screen pixels to camera pixels
+  var sc = Math.max(vr.width / v.videoWidth, vr.height / v.videoHeight), ox = (vr.width - v.videoWidth * sc) / 2, oy = (vr.height - v.videoHeight * sc) / 2;
+  var sx = (fr.left - vr.left - ox) / sc, sy = (fr.top - vr.top - oy) / sc, sw = fr.width / sc, sh = fr.height / sc;
+  sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(v.videoWidth - sx, sw); sh = Math.min(v.videoHeight - sy, sh);
+  return fitCanvas(v, sx, sy, sw, sh, 1000);
+}
+function savePhoto(pc, kind, data){
+  var doc = { id: uid(), n: +pc.n, kind: kind, data: data, at: Date.now(), by: S.user.name, byId: S.user.id };
+  S.photos[pc.n] = (S.photos[pc.n] || []).concat([doc]); S.photoOpen = pc.n;
+  FB.setDoc('photos/' + doc.id, doc).then(function(){ toast('اتحفظت الصورة'); }).catch(fail('مقدرتش أرفع الصورة.'));
+  logAct('صورة جديدة', kind + ' · ' + pc.name + ' (#' + pc.n + ')', pc.n);
+}
+function scanPrevHtml(){
+  if (!S.scanPrev) return '';
+  var P = S.scanPrev;
+  return '<div class="pview" role="dialog" aria-label="البطاقة بعد القص"><p style="color:#fff;margin:0;text-align:center">' + (P.data ? 'لقيت ' + P.n + (P.n > 1 ? ' وش وضهر' : ' بطاقة') + ' وقصيتهم. لو مظبوطين دوس حفظ.' : 'مقدرتش ألاقي البطاقات في الملف، ممكن تحفظه زي ما هو.') + '</p>' +
+    '<img src="' + (P.data || P.whole) + '" alt="البطاقة"><div class="two">' +
+    (P.data ? '<button type="button" class="btn block primary" style="margin:0" data-act="scanSave">حفظ</button>' : '') +
+    '<button type="button" class="btn block' + (P.data ? ' ghost' : ' primary') + '" style="margin:0" data-act="scanWhole">احفظ الملف زي ما هو</button></div>' +
+    '<button type="button" class="btn block ghost" style="margin:0;color:#fff" data-act="scanCancel">إلغاء</button></div>';
 }
 function shrinkImage(file, cb){
   var fr = new FileReader();
@@ -3001,7 +3135,7 @@ function enhanceSegs(root){
     sel.addEventListener('change', function(){ Array.prototype.forEach.call(box.children, function(x){ x.setAttribute('aria-pressed', String(x.dataset.v === sel.value)); }); });
   });
 }
-new MutationObserver(function(){ enhanceSegs($('main')); }).observe($('main'), { childList: true });
+new MutationObserver(function(){ enhanceSegs($('main')); if (S.cam) camStart(); }).observe($('main'), { childList: true });
 function safeRender(){
   var a = document.activeElement;
   if (a && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName) && $('main').contains(a)){ needRender = true; return; }
@@ -3021,6 +3155,7 @@ try { if ('scrollRestoration' in history) history.scrollRestoration = 'manual'; 
 var TOP_VIEWS = { list: 1, day: 1, box: 1, safe: 1, rep: 1, staff: 1 }, scrollMem = {}, lastKey = null;
 function viewKey(){ return TOP_VIEWS[S.view] ? S.view : S.view + ':' + (S.curId || ''); }
 function route(){
+  if (S.cam){ camStop(); S.cam = null; }
   if (lastKey) scrollMem[lastKey] = window.scrollY || 0;
   // remember which main tab a customer was opened from, so «رجوع» goes back there (with its sub-tab and scroll)
   var prevView = S.view, prevCur = S.curId;
@@ -3417,6 +3552,20 @@ $('main').addEventListener('click', function(e){
     if (!isOwner() || c.cat === btn.dataset.f) return;
     var oldCat = c.cat; c.cat = btn.dataset.f; S.catOpen = c.n; saveContract(c); renderAll();
     toast('اتنقل من ' + catName(oldCat) + ' لـ ' + catName(c.cat));
+  } else if (act === 'camOpen'){
+    S.cam = { kind: ($('ph-kind') || {}).value || PHOTO_KINDS[0], shots: [] }; S.photoOpen = c.n; renderAll(); camStart();
+  } else if (act === 'camClose'){ camStop(); S.cam = null; renderAll();
+  } else if (act === 'camShot'){
+    var shot = camGrab(); if (!shot){ toast('الكاميرا لسه بتفتح، استنى ثانية'); return; }
+    S.cam.shots.push(shot);
+    if (S.cam.kind === 'البطاقة (وش وضهر)' && S.cam.shots.length < 2){ renderAll(); camStart(); toast('تمام، قلب البطاقة وصوّر الضهر'); return; }
+    var outCv = S.cam.shots.length > 1 ? stackCards(S.cam.shots) : S.cam.shots[0];
+    savePhoto(c, S.cam.kind, canvasJpeg(outCv)); camStop(); S.cam = null; renderAll();
+  } else if (act === 'scanSave' || act === 'scanWhole'){
+    var SP = S.scanPrev; if (!SP) return;
+    savePhoto(c, act === 'scanSave' ? 'البطاقة (وش وضهر)' : (($('ph-kind') || {}).value || 'أخرى'), act === 'scanSave' ? SP.data : SP.whole);
+    S.scanPrev = null; renderAll();
+  } else if (act === 'scanCancel'){ S.scanPrev = null; renderAll();
   } else if (act === 'photoView'){ S.photoView = btn.dataset.p; S.photoOpen = c.n; renderAll();
   } else if (act === 'photoClose'){ S.photoView = null; S.confirm = null; renderAll();
   } else if (act === 'photoDel'){
@@ -3606,6 +3755,12 @@ $('main').addEventListener('change', function(e){
       S.xlPlan = buildXlPlan(data); renderAll();
     };
     xr.readAsText(xf, 'utf-8'); return;
+  }
+  if (s === 'scan'){
+    var sf = t.files && t.files[0], sc = findC(S.curId); if (!sf || !sc) return;
+    toast('بدوّر على البطاقات...');
+    scanToCards(sf, function(data, whole, n){ S.scanPrev = { n: sc.n, data: data, whole: whole, cnt: n || 0 }; S.scanPrev.n = n || 0; S.scanPrev.c = sc.n; renderAll(); });
+    return;
   }
   if (s === 'photo'){
     var pfs = Array.prototype.slice.call(t.files || []), pc = findC(S.curId); if (!pfs.length || !pc) return;
