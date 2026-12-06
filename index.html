@@ -376,6 +376,20 @@ a{color:var(--accent)}
 .pgrid figcaption{font-size:.75rem;color:var(--muted);text-align:center;margin-top:3px}
 .pview{position:fixed;inset:0;z-index:20;background:rgba(5,10,20,.92);display:flex;flex-direction:column;justify-content:center;gap:12px;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
 .pview img{max-width:100%;max-height:78vh;object-fit:contain;margin:0 auto;border-radius:8px;background:#fff}
+.crop{background:#0b1220;gap:10px;justify-content:flex-start;padding-top:calc(14px + env(safe-area-inset-top));overflow-y:auto}
+.crop-msg{color:#fff;margin:0;text-align:center;font-size:.95rem;line-height:1.6}
+.crop-area{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+.crop-wrap{position:relative;direction:ltr;display:inline-block;line-height:0;touch-action:none;user-select:none;-webkit-user-select:none}
+.crop .crop-wrap img{max-width:100%;max-height:58vh;border-radius:4px;display:block;pointer-events:none}
+.crop-box{position:absolute;border:2px solid #fff;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.55);cursor:move;touch-action:none}
+.crop-wrap{overflow:hidden}
+.crop-h{position:absolute;width:30px;height:30px;border:4px solid #4ade80;touch-action:none}
+.crop-h.tl{left:-6px;top:-6px;border-right:0;border-bottom:0;border-radius:10px 0 0 0;cursor:nwse-resize}
+.crop-h.tr{right:-6px;top:-6px;border-left:0;border-bottom:0;border-radius:0 10px 0 0;cursor:nesw-resize}
+.crop-h.bl{left:-6px;bottom:-6px;border-right:0;border-top:0;border-radius:0 0 0 10px;cursor:nesw-resize}
+.crop-h.br{right:-6px;bottom:-6px;border-left:0;border-top:0;border-radius:0 0 10px 0;cursor:nwse-resize}
+.crop-thumb{max-height:30vh!important}
+.crop-ghost{color:#fff!important;border-color:rgba(255,255,255,.35)!important}
 /* camera with a card frame */
 .cam{position:fixed;inset:0;z-index:30;background:#000;overflow:hidden}
 .cam video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
@@ -1857,8 +1871,8 @@ function photosHtml(c){
     '<label class="btn block" style="margin:0 0 8px;text-align:center;cursor:pointer">سكانر: ملف فيه الوش والضهر (يتقصوا لوحدهم)<input type="file" accept="image/*" data-s="scan" hidden></label>' +
     '<div class="two"><label class="btn block ghost" style="margin:0;text-align:center;cursor:pointer">صوّر عادي<input type="file" accept="image/*" capture="environment" data-s="photo" hidden></label>' +
     '<label class="btn block ghost" style="margin:0;text-align:center;cursor:pointer">اختار من المعرض<input type="file" accept="image/*" multiple data-s="photo" hidden></label></div>' +
-    (S.photoErr ? '<p class="note">الصور محتاجة تحديث قواعد Firebase.</p>' : '') + '<p class="sub" style="margin:8px 0 0">الصورة بتتصغّر قبل ما تترفع، عشان النت والمساحة.</p></details></div>';
-  h += camHtml() + scanPrevHtml();
+    (S.photoErr ? '<p class="note">الصور محتاجة تحديث قواعد Firebase.</p>' : '') + '<p class="sub" style="margin:8px 0 0">لو النوع بطاقة، «صوّر عادي» و«المعرض» بيقصوا البطاقة لوحدهم وتقدر تظبط الإطار. في «وش وضهر» صوّر الوش وبعده الضهر، أو اختار الصورتين من المعرض مرة واحدة. الصورة بتتصغّر قبل ما تترفع.</p></details></div>';
+  h += camHtml() + scanPrevHtml() + cropHtml();
   var v = S.photoView && ph.filter(function(x){ return x.id === S.photoView; })[0];
   if (v) h += '<div class="pview" role="dialog" aria-label="' + esc(v.kind) + '"><img src="' + v.data + '" alt="' + esc(v.kind) + '"><div class="two"><button type="button" class="btn block" style="margin:0" data-act="photoClose">قفل</button>' +
     (isOwner() ? '<button type="button" class="btn block' + (S.confirm === 'ph:' + v.id ? ' danger' : ' ghost') + '" style="margin:0" data-act="photoDel" data-p="' + esc(v.id) + '">' + (S.confirm === 'ph:' + v.id ? 'تأكيد المسح' : 'مسح الصورة') + '</button>' : '') + '</div></div>';
@@ -1980,6 +1994,153 @@ function scanPrevHtml(){
     '<button type="button" class="btn block' + (P.data ? ' ghost' : ' primary') + '" style="margin:0" data-act="scanWhole">احفظ الملف زي ما هو</button></div>' +
     '<button type="button" class="btn block ghost" style="margin:0;color:#fff" data-act="scanCancel">إلغاء</button></div>';
 }
+/* ---------- phone photos of the ID card: find the card, let the user nudge a card-sized box, then put front over back ---------- */
+var CARD_KINDS = ['البطاقة (وش)', 'البطاقة (ضهر)', 'البطاقة (وش وضهر)', 'بطاقة الضامن'];
+var CROP = { files: [], cv: null, done: [], out: null };  // canvases live here, not in S
+function loadToCanvas(file, cb){
+  var fr = new FileReader();
+  fr.onload = function(){
+    var img = new Image();
+    img.onload = function(){ cb(fitCanvas(img, 0, 0, img.width, img.height, 1800)); };
+    img.onerror = function(){ toast('الملف ده مش صورة.'); cb(null); };
+    img.src = fr.result;
+  };
+  fr.readAsDataURL(file);
+}
+function rotCanvas(cv){
+  var o = document.createElement('canvas'); o.width = cv.height; o.height = cv.width;
+  var g = o.getContext('2d'); g.translate(o.width, 0); g.rotate(Math.PI / 2); g.drawImage(cv, 0, 0);
+  return o;
+}
+function fitBox(W, H, x, y, w, h){
+  // grow the short side so the box has the card's shape, keep it centred and inside the photo
+  var cx = x + w / 2, cy = y + h / 2;
+  if (w / h > CARD_RATIO) h = w / CARD_RATIO; else w = h * CARD_RATIO;
+  w *= 1.01; h = w / CARD_RATIO;
+  if (w > W){ w = W; h = w / CARD_RATIO; }
+  if (h > H){ h = H; w = h * CARD_RATIO; }
+  return { x: Math.min(Math.max(0, cx - w / 2), W - w), y: Math.min(Math.max(0, cy - h / 2), H - h), w: w };
+}
+function findCardPhoto(cv){
+  // the card differs from the table/background around it: compare every pixel with the colour of the photo's border
+  var SW = 240, sc = SW / cv.width, SH = Math.max(1, Math.round(cv.height * sc));
+  var s = document.createElement('canvas'); s.width = SW; s.height = SH;
+  var g = s.getContext('2d'); g.drawImage(cv, 0, 0, SW, SH);
+  var px = g.getImageData(0, 0, SW, SH).data, ring = [[], [], []], bw = Math.max(2, Math.round(SW * 0.03));
+  for (var y = 0; y < SH; y++) for (var x = 0; x < SW; x++){
+    if (x >= bw && x < SW - bw && y >= bw && y < SH - bw) continue;
+    var i = (y * SW + x) * 4; ring[0].push(px[i]); ring[1].push(px[i + 1]); ring[2].push(px[i + 2]);
+  }
+  var bg = ring.map(function(a){ a.sort(function(p, q){ return p - q; }); return a[a.length >> 1]; });
+  var m = new Uint8Array(SW * SH);
+  for (var k = 0; k < SW * SH; k++){
+    var d = Math.max(Math.abs(px[k * 4] - bg[0]), Math.abs(px[k * 4 + 1] - bg[1]), Math.abs(px[k * 4 + 2] - bg[2]));
+    m[k] = d > 40 ? 1 : 0;
+  }
+  var best = null, seen = new Uint8Array(SW * SH), st = [];
+  for (var s0 = 0; s0 < SW * SH; s0++){
+    if (!m[s0] || seen[s0]) continue;
+    var x0 = SW, y0 = SH, x1 = 0, y1 = 0, n = 0; st.length = 0; st.push(s0); seen[s0] = 1;
+    while (st.length){
+      var q = st.pop(), qx = q % SW, qy = (q - qx) / SW; n++;
+      if (qx < x0) x0 = qx; if (qx > x1) x1 = qx; if (qy < y0) y0 = qy; if (qy > y1) y1 = qy;
+      if (qx > 0 && !seen[q - 1] && m[q - 1]){ seen[q - 1] = 1; st.push(q - 1); }
+      if (qx < SW - 1 && !seen[q + 1] && m[q + 1]){ seen[q + 1] = 1; st.push(q + 1); }
+      if (qy > 0 && !seen[q - SW] && m[q - SW]){ seen[q - SW] = 1; st.push(q - SW); }
+      if (qy < SH - 1 && !seen[q + SW] && m[q + SW]){ seen[q + SW] = 1; st.push(q + SW); }
+    }
+    if (!best || n > best.n) best = { n: n, x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+  }
+  var W = cv.width, H = cv.height;
+  if (best && best.n > SW * SH * 0.06 && best.w * best.h < SW * SH * 0.92 && best.n > best.w * best.h * 0.45)
+    return { box: fitBox(W, H, best.x / sc, best.y / sc, best.w / sc, best.h / sc), found: true, tall: best.h > best.w * 1.15 };
+  var w0 = Math.min(W * 0.86, H * 0.86 * CARD_RATIO);
+  return { box: { x: (W - w0) / 2, y: (H - w0 / CARD_RATIO) / 2, w: w0 }, found: false, tall: false };
+}
+function cropSet(cv, autoTurn){
+  var r = findCardPhoto(cv);
+  if (autoTurn && r.tall){ cv = rotCanvas(cv); r = findCardPhoto(cv); }
+  CROP.cv = cv; S.crop.box = r.box; S.crop.found = r.found; S.crop.img = cv.toDataURL('image/jpeg', 0.85); S.crop.step = 'box';
+}
+function cropStart(c, kind, files){
+  camStop(); S.cam = null;
+  CROP.files = files.slice(); CROP.done = []; CROP.out = null; CROP.cv = null;
+  S.crop = { c: c.n, kind: kind, step: 'load' }; S.photoOpen = c.n; renderAll(); cropNext();
+}
+function cropNext(){
+  if (!S.crop) return;
+  var f = CROP.files.shift();
+  if (!f){
+    if (S.crop.kind === 'البطاقة (وش وضهر)' && CROP.done.length === 1){ S.crop.step = 'back'; S.crop.front = canvasJpeg(CROP.done[0]); renderAll(); return; }
+    S.crop = null; renderAll(); return;
+  }
+  S.crop.step = 'load'; renderAll();
+  loadToCanvas(f, function(cv){ if (!S.crop) return; if (!cv){ cropNext(); return; } cropSet(cv, true); renderAll(); });
+}
+function cropAccept(whole){
+  var cr = S.crop, cv = CROP.cv, b = cr.box, c = findC(cr.c); if (!cv || !c) return;
+  var part = whole ? fitCanvas(cv, 0, 0, cv.width, cv.height, 1200) : fitCanvas(cv, b.x, b.y, b.w, b.w / CARD_RATIO, 1000);
+  CROP.cv = null;
+  if (cr.kind === 'البطاقة (وش وضهر)'){
+    CROP.done.push(part);
+    if (CROP.done.length >= 2){ CROP.out = stackCards(CROP.done.slice(0, 2)); cr.out = canvasJpeg(CROP.out); cr.step = 'done'; renderAll(); return; }
+    cropNext(); return;
+  }
+  savePhoto(c, cr.kind, canvasJpeg(part)); cropNext();
+}
+function cropHtml(){
+  var cr = S.crop; if (!cr) return '';
+  var h = '<div class="pview crop" role="dialog" aria-label="قص البطاقة">';
+  if (cr.step === 'load') return h + '<p class="crop-msg">بجهز الصورة...</p></div>';
+  if (cr.step === 'back'){
+    return h + '<p class="crop-msg">تمام، الوش اتقص. دلوقتي <b>قلب البطاقة وصوّر الضهر</b>.</p><img class="crop-thumb" src="' + cr.front + '" alt="وش البطاقة">' +
+      '<div class="two"><label class="btn block primary" style="margin:0;text-align:center;cursor:pointer">صوّر الضهر<input type="file" accept="image/*" capture="environment" data-s="cropAdd" hidden></label>' +
+      '<label class="btn block" style="margin:0;text-align:center;cursor:pointer">من المعرض<input type="file" accept="image/*" data-s="cropAdd" hidden></label></div>' +
+      '<div class="two"><button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="cropFrontOnly">احفظ الوش لوحده</button><button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="cropCancel">إلغاء</button></div></div>';
+  }
+  if (cr.step === 'done'){
+    return h + '<p class="crop-msg">ده الملف اللي هيتحفظ: الوش فوق والضهر تحت.</p><img src="' + cr.out + '" alt="البطاقة وش وضهر">' +
+      '<div class="two"><button type="button" class="btn block primary" style="margin:0" data-act="cropSave">حفظ</button><button type="button" class="btn block" style="margin:0" data-act="cropSwap">بدّل الوش والضهر</button></div>' +
+      '<button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="cropCancel">إلغاء</button></div>';
+  }
+  var cv = CROP.cv, W = cv ? cv.width : 1, H = cv ? cv.height : 1, b = cr.box, both = cr.kind === 'البطاقة (وش وضهر)';
+  var lbl = both ? (CROP.done.length ? 'الضهر' : 'الوش') : cr.kind;
+  return h + '<p class="crop-msg"><b>' + esc(lbl) + '</b>: ' + (cr.found ? 'لقيت البطاقة. لو الإطار مش عليها بالظبط، اسحبه أو كبّره من الأركان.' : 'مقدرتش ألاقي البطاقة لوحدي. حط الإطار عليها: اسحبه وكبّره من الأركان.') + '</p>' +
+    '<div class="crop-area"><div class="crop-wrap" id="cropw"><img src="' + cr.img + '" alt="" draggable="false">' +
+    '<div class="crop-box" id="cropb" style="' + cropStyle(b, W, H) + '">' + ['tl', 'tr', 'bl', 'br'].map(function(k){ return '<i class="crop-h ' + k + '" data-c="' + k + '"></i>'; }).join('') + '</div></div></div>' +
+    '<div class="two"><button type="button" class="btn block primary" style="margin:0" data-act="cropOk">قص</button><button type="button" class="btn block" style="margin:0" data-act="cropRot">لف الصورة</button></div>' +
+    '<div class="two"><button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="cropWhole">من غير قص</button><button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="cropCancel">إلغاء</button></div></div>';
+}
+function cropStyle(b, W, H){
+  return 'left:' + (b.x / W * 100) + '%;top:' + (b.y / H * 100) + '%;width:' + (b.w / W * 100) + '%;height:' + (b.w / CARD_RATIO / H * 100) + '%';
+}
+(function(){
+  var drag = null;
+  document.addEventListener('pointerdown', function(e){
+    if (!S.crop || S.crop.step !== 'box' || !CROP.cv) return;
+    var t = e.target.closest ? e.target.closest('.crop-h, .crop-box') : null; if (!t) return;
+    var r = $('cropw').getBoundingClientRect();
+    drag = { c: t.dataset.c || '', x: e.clientX, y: e.clientY, k: CROP.cv.width / r.width, b: { x: S.crop.box.x, y: S.crop.box.y, w: S.crop.box.w } };
+    e.preventDefault();
+  });
+  document.addEventListener('pointermove', function(e){
+    if (!drag || !S.crop || !CROP.cv) return;
+    var W = CROP.cv.width, H = CROP.cv.height, b0 = drag.b, dx = (e.clientX - drag.x) * drag.k, dy = (e.clientY - drag.y) * drag.k, h0 = b0.w / CARD_RATIO, nb;
+    if (!drag.c){
+      nb = { x: Math.min(Math.max(0, b0.x + dx), W - b0.w), y: Math.min(Math.max(0, b0.y + dy), H - h0), w: b0.w };
+    } else {
+      var sx = drag.c.indexOf('l') >= 0 ? -1 : 1, sy = drag.c.indexOf('t') >= 0 ? -1 : 1;
+      var fx = sx > 0 ? b0.x : b0.x + b0.w, fy = sy > 0 ? b0.y : b0.y + h0;
+      var a = dx * sx, bb = dy * sy * CARD_RATIO, w = b0.w + (Math.abs(a) > Math.abs(bb) ? a : bb);
+      var maxW = Math.min(sx > 0 ? W - fx : fx, (sy > 0 ? H - fy : fy) * CARD_RATIO);
+      w = Math.max(W * 0.12, Math.min(maxW, w));
+      nb = { x: sx > 0 ? fx : fx - w, y: sy > 0 ? fy : fy - w / CARD_RATIO, w: w };
+    }
+    S.crop.box = nb; var el = $('cropb'); if (el) el.setAttribute('style', cropStyle(nb, W, H));
+    e.preventDefault();
+  }, { passive: false });
+  ['pointerup', 'pointercancel'].forEach(function(ev){ document.addEventListener(ev, function(){ drag = null; }); });
+})();
 function shrinkImage(file, cb){
   var fr = new FileReader();
   fr.onload = function(){
@@ -3566,6 +3727,16 @@ $('main').addEventListener('click', function(e){
     savePhoto(c, act === 'scanSave' ? 'البطاقة (وش وضهر)' : (($('ph-kind') || {}).value || 'أخرى'), act === 'scanSave' ? SP.data : SP.whole);
     S.scanPrev = null; renderAll();
   } else if (act === 'scanCancel'){ S.scanPrev = null; renderAll();
+  } else if (act === 'cropOk' || act === 'cropWhole'){ if (S.crop) cropAccept(act === 'cropWhole');
+  } else if (act === 'cropRot'){ if (S.crop && CROP.cv){ cropSet(rotCanvas(CROP.cv), false); renderAll(); }
+  } else if (act === 'cropSwap'){
+    if (!S.crop || CROP.done.length < 2) return;
+    CROP.done = [CROP.done[1], CROP.done[0]]; CROP.out = stackCards(CROP.done); S.crop.out = canvasJpeg(CROP.out); renderAll();
+  } else if (act === 'cropSave'){
+    if (!S.crop || !S.crop.out) return; savePhoto(c, S.crop.kind, S.crop.out); S.crop = null; CROP.done = []; renderAll();
+  } else if (act === 'cropFrontOnly'){
+    if (!S.crop || !CROP.done.length) return; savePhoto(c, 'البطاقة (وش)', canvasJpeg(CROP.done[0])); S.crop = null; CROP.done = []; renderAll();
+  } else if (act === 'cropCancel'){ S.crop = null; CROP.done = []; CROP.files = []; CROP.cv = null; renderAll();
   } else if (act === 'photoView'){ S.photoView = btn.dataset.p; S.photoOpen = c.n; renderAll();
   } else if (act === 'photoClose'){ S.photoView = null; S.confirm = null; renderAll();
   } else if (act === 'photoDel'){
@@ -3762,9 +3933,14 @@ $('main').addEventListener('change', function(e){
     scanToCards(sf, function(data, whole, n){ S.scanPrev = { n: sc.n, data: data, whole: whole, cnt: n || 0 }; S.scanPrev.n = n || 0; S.scanPrev.c = sc.n; renderAll(); });
     return;
   }
+  if (s === 'cropAdd'){
+    var af = t.files && t.files[0]; if (!af || !S.crop) return;
+    CROP.files.push(af); cropNext(); return;
+  }
   if (s === 'photo'){
     var pfs = Array.prototype.slice.call(t.files || []), pc = findC(S.curId); if (!pfs.length || !pc) return;
     var pk = ($('ph-kind') || {}).value || PHOTO_KINDS[0];
+    if (CARD_KINDS.indexOf(pk) >= 0){ cropStart(pc, pk, pfs); t.value = ''; return; }
     toast(pfs.length > 1 ? 'بجهز ' + pfs.length + ' صور...' : 'بجهز الصورة...');
     pfs.forEach(function(pf){ shrinkImage(pf, function(data){
       var doc = { id: uid(), n: +pc.n, kind: pk, data: data, at: Date.now(), by: S.user.name, byId: S.user.id };
