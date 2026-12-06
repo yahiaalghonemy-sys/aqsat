@@ -1844,7 +1844,7 @@ function creditHtml(d){
     }).join('') + '</ul></div>';
 }
 /* ---------- customer papers: ID card and contract photos, compressed and kept with the customer ---------- */
-var PHOTO_KINDS = ['البطاقة (وش)', 'البطاقة (ضهر)', 'البطاقة (وش وضهر)', 'العقد', 'إيصال الأمانة', 'بطاقة الضامن', 'أخرى'];
+var PHOTO_KINDS = ['البطاقة (وش وضهر)', 'البطاقة (وش)', 'البطاقة (ضهر)', 'العقد', 'إيصال الأمانة', 'بطاقة الضامن', 'أخرى'];
 function photosFor(n){
   S.photos = S.photos || {};
   if (!S.photos[n] && window.FB && FB.onQuery){
@@ -1866,12 +1866,14 @@ function photosHtml(c){
   if (ph.length) h += '<div class="pgrid">' + ph.map(function(x){
     return '<figure><button type="button" class="pthumb" data-act="photoView" data-p="' + esc(x.id) + '"><img src="' + x.data + '" alt="' + esc(x.kind) + '" loading="lazy"></button><figcaption>' + esc(x.kind) + '</figcaption></figure>';
   }).join('') + '</div>';
+  var jf = ph.filter(function(x){ return x.kind === 'البطاقة (وش)'; }).pop(), jb = ph.filter(function(x){ return x.kind === 'البطاقة (ضهر)'; }).pop();
+  if (jf && jb) h += '<button type="button" class="btn block" style="margin:10px 0 0" data-act="photoJoin" data-p="' + esc(jf.id) + '" data-f="' + esc(jb.id) + '">اجمع الوش والضهر في صورة واحدة</button>';
   h += '<div class="pay-form" style="margin-top:10px"><div class="field wide" style="margin:0"><label for="ph-kind">نوع الصورة</label><select id="ph-kind">' + opts(PHOTO_KINDS, PHOTO_KINDS[0]) + '</select></div></div>' +
     '<button type="button" class="btn block primary" style="margin:0 0 8px" data-act="camOpen">صوّر البطاقة بإطار على مقاسها</button>' +
     '<label class="btn block" style="margin:0 0 8px;text-align:center;cursor:pointer">سكانر: ملف فيه الوش والضهر (يتقصوا لوحدهم)<input type="file" accept="image/*" data-s="scan" hidden></label>' +
     '<div class="two"><label class="btn block ghost" style="margin:0;text-align:center;cursor:pointer">صوّر عادي<input type="file" accept="image/*" capture="environment" data-s="photo" hidden></label>' +
     '<label class="btn block ghost" style="margin:0;text-align:center;cursor:pointer">اختار من المعرض<input type="file" accept="image/*" multiple data-s="photo" hidden></label></div>' +
-    (S.photoErr ? '<p class="note">الصور محتاجة تحديث قواعد Firebase.</p>' : '') + '<p class="sub" style="margin:8px 0 0">لو النوع بطاقة، «صوّر عادي» و«المعرض» بيقصوا البطاقة لوحدهم وتقدر تظبط الإطار. في «وش وضهر» صوّر الوش وبعده الضهر، أو اختار الصورتين من المعرض مرة واحدة. الصورة بتتصغّر قبل ما تترفع.</p></details></div>';
+    (S.photoErr ? '<p class="note">الصور محتاجة تحديث قواعد Firebase.</p>' : '') + '<p class="sub" style="margin:8px 0 0">عشان الوش والضهر يطلعوا في صورة واحدة، خلّي النوع <b>«البطاقة (وش وضهر)»</b>: صوّر الوش، والتطبيق هيطلب منك الضهر بعده، أو اختار الصورتين من المعرض مرة واحدة. الصورة بتتصغّر قبل ما تترفع.</p></details></div>';
   h += camHtml() + scanPrevHtml() + cropHtml();
   var v = S.photoView && ph.filter(function(x){ return x.id === S.photoView; })[0];
   if (v) h += '<div class="pview" role="dialog" aria-label="' + esc(v.kind) + '"><img src="' + v.data + '" alt="' + esc(v.kind) + '"><div class="two"><button type="button" class="btn block" style="margin:0" data-act="photoClose">قفل</button>' +
@@ -3727,6 +3729,15 @@ $('main').addEventListener('click', function(e){
     savePhoto(c, act === 'scanSave' ? 'البطاقة (وش وضهر)' : (($('ph-kind') || {}).value || 'أخرى'), act === 'scanSave' ? SP.data : SP.whole);
     S.scanPrev = null; renderAll();
   } else if (act === 'scanCancel'){ S.scanPrev = null; renderAll();
+  } else if (act === 'photoJoin'){
+    var jl = photosFor(c.n), ja = jl.filter(function(x){ return x.id === btn.dataset.p; })[0], jb2 = jl.filter(function(x){ return x.id === btn.dataset.f; })[0];
+    if (!ja || !jb2) return;
+    var jcv = [], jdone = function(){
+      if (jcv.length < 2 || !jcv[0] || !jcv[1]) return;
+      CROP.files = []; CROP.cv = null; CROP.done = jcv; CROP.out = stackCards(jcv);
+      S.crop = { c: c.n, kind: 'البطاقة (وش وضهر)', step: 'done', out: canvasJpeg(CROP.out) }; S.photoOpen = c.n; renderAll();
+    };
+    [ja, jb2].forEach(function(x, i){ var im = new Image(); im.onload = function(){ jcv[i] = fitCanvas(im, 0, 0, im.width, im.height, 1000); if (jcv.filter(Boolean).length === 2) jdone(); }; im.src = x.data; });
   } else if (act === 'cropOk' || act === 'cropWhole'){ if (S.crop) cropAccept(act === 'cropWhole');
   } else if (act === 'cropRot'){ if (S.crop && CROP.cv){ cropSet(rotCanvas(CROP.cv), false); renderAll(); }
   } else if (act === 'cropSwap'){
