@@ -278,7 +278,7 @@ select{appearance:none;-webkit-appearance:none;padding-inline-end:38px;
   background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235d6782' stroke-width='2' stroke-linecap='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat:no-repeat;background-size:18px;background-position:left 12px center}
 input[type="number"]{font-weight:600;font-size:1.05rem}
-input[type="checkbox"]{min-height:0;width:18px;height:18px;accent-color:var(--accent)}
+input[type="checkbox"],input[type="radio"]{min-height:0;width:18px;height:18px;accent-color:var(--accent)}
 .pay-form{gap:4px 10px}
 .pay-form .field{margin-bottom:10px}
 #pay-amt,#cs-amt,#mv-amt,#ex-amt2,#d2s-amt,#bx-count,#sp-count,#inv-amt{font-family:var(--fd);font-size:1.35rem;font-weight:600;min-height:56px;letter-spacing:.5px}
@@ -648,6 +648,41 @@ function splitPlan(total, months){
   if (months === 1 || Math.abs(last - a) < 0.5) return { plan: null, months: months, total: total };
   if (last <= 0) { a = Math.floor(total / months); last = round2(total - a * (months - 1)); }
   return { plan: [{ m: months - 1, a: a }, { m: 1, a: last }], months: months, total: total };
+}
+/* move what's left on this contract onto another one that keeps its own plan: it lands there as an extra («باقي حساب قديم») */
+function moveCard(c){
+  var M = S.mv && S.mv.n === c.n ? S.mv : null, k = calc(c);
+  var h = '<div class="card"><details' + (M ? ' open' : '') + '><summary>نقل المتبقي لحساب تاني</summary>';
+  if (!M) return h + '<p class="sub" style="margin-top:6px">الباقي على العقد ده (' + fmt(k.rem) + ' جنيه) يتنقل على حساب تاني موجود، والحساب التاني يفضل بحسبته زي ما هي: المبلغ بيتضاف عليه «إضافة: باقي حساب قديم». العقد ده بيتقفل بـ«ترحيل» (مش فلوس) ويروح الأرشيف.</p>' +
+    '<button type="button" class="btn small" data-act="mvStart">اختار الحساب</button></details></div>';
+  var cands = S.contracts.filter(function(x){
+    return x.n !== c.n && x.cat !== ARCH && !x.pending && calc(x).rem > 0 && ((c.phone && x.phone === c.phone) || personKey(x.name) === personKey(c.name));
+  });
+  var tgt = M.to && findC(M.to);
+  h += '<p class="sub" style="margin:6px 0 8px">هيتنقل <b>' + fmt(k.rem) + ' جنيه</b> من «' + esc(c.name) + '» (#' + c.n + ').</p>';
+  if (cands.length) h += '<div class="flags" style="flex-direction:column;align-items:stretch">' + cands.map(function(x){
+    return '<label style="border-radius:12px;justify-content:space-between"><span><input type="radio" name="mvto" data-mvto="' + x.n + '"' + (M.to === x.n ? ' checked' : '') + '> #' + x.n + ' · ' + esc(x.name) + '</span><b>باقي ' + fmt(calc(x).rem) + '</b></label>';
+  }).join('') + '</div>';
+  h += '<div class="two" style="align-items:end;margin-top:8px"><div class="field" style="margin:0"><label for="mv-n">أو رقم عقد تاني</label><input id="mv-n" type="number" inputmode="numeric" value="' + (tgt && cands.indexOf(tgt) < 0 ? tgt.n : '') + '"></div><button type="button" class="btn small block" style="margin:0" data-act="mvPick">اختار</button></div>';
+  if (tgt) h += '<p class="note" style="margin:10px 0 0">«' + esc(tgt.name) + '» (#' + tgt.n + ') هيبقى عليه ' + fmt(round2(calc(tgt).rem + k.rem)) + ' بدل ' + fmt(calc(tgt).rem) + '. حسبته وأقساطه زي ما هي.</p>';
+  h += '<div class="two" style="margin-top:10px"><button type="button" class="btn small block ghost" style="margin:0" data-act="mvCancel">إلغاء</button>' +
+    '<button type="button" class="btn small block' + (S.confirm === 'mvDo' ? ' danger' : ' primary') + '" style="margin:0" data-act="mvDo"' + (tgt ? '' : ' disabled') + '>' + (S.confirm === 'mvDo' ? 'تأكيد النقل' : 'انقل') + '</button></div>';
+  return h + '</details></div>';
+}
+function doMove(c){
+  var tgt = S.mv && findC(S.mv.to); if (!tgt) return;
+  if (S.confirm !== 'mvDo'){ S.confirm = 'mvDo'; renderAll(); return; }
+  S.confirm = null;
+  var k = calc(c), amt = round2(k.rem), exR = round2(Math.max(0, k.extras - k.extrasPaid)), today = iso(today0());
+  if (!(amt > 0)) return;
+  tgt.ext = tgt.ext || [];
+  tgt.ext.push({ id: uid(), date: today, item: 'باقي حساب #' + c.n + (c.device ? ' (' + c.device + ')' : ''), amount: amt, note: '', old: true, src: c.n });
+  saveContract(tgt);
+  var p = { id: uid(), n: c.n, date: today, amount: amt, extra: exR, method: '', type: '', carry: true, carryTo: tgt.n, by: S.user.name, byId: S.user.id, note: 'ترحيل لحساب #' + tgt.n };
+  S.pays.push(p); savePay(p);
+  c.cat = ARCH; saveContract(c); rebuildPayMap();
+  logAct('نقل متبقي', c.name + ' (#' + c.n + ') ← ' + tgt.name + ' (#' + tgt.n + ') · ' + fmt(amt) + ' جنيه', tgt.n);
+  S.mv = null; nav('c-' + tgt.n); toast('اتنقل ' + fmt(amt) + ' على حساب ' + tgt.name);
 }
 function doJoin(c){
   var J = S.join, ns = Object.keys(J.sel).filter(function(n){ return J.sel[n]; }).map(Number);
@@ -1971,7 +2006,7 @@ function renderDetail(c){
     '<button type="button" class="btn small" data-act="addExt">أضف على الحساب</button></details></div>';
   if (isOwner()) h += catCard(c);
   if (isOwner()) h += mergeCard(c);
-  if (isOwner() && calc(c).rem > 0 && c.cat !== ARCH) h += joinCard(c);
+  if (isOwner() && calc(c).rem > 0 && c.cat !== ARCH) h += joinCard(c) + moveCard(c);
 
   h += '<div class="card"><details><summary>أذونات الأقساط' + ((c.perms || []).length ? ' (' + c.perms.length + ')' : '') + '</summary>';
   h += '<p class="sub" style="margin-top:6px">لو العميل استأذن في قسط، بيتأجل شهر ومش بيتحسب عليه تأخير.</p>';
@@ -2360,6 +2395,17 @@ function contractPremium(c){ var i = profitInfo(c); return i ? i.prem : 0; }
 function profitRatio(c){ var i = profitInfo(c); return i ? i.ratio : null; }
 var OLD_EXT_RE = /باقي|باقى|حساب قديم|متبقي|متبقى|رصيد قديم/;
 function isOldExt(x){ return x.old === undefined ? OLD_EXT_RE.test(x.item || '') : !!x.old; }
+/* profit inside extras that are old balances: a balance moved from a known contract carries that contract's rate, otherwise the usual markup */
+function extProfitRate(c){
+  var all = 0, pr = 0;
+  (c.ext || []).forEach(function(x){
+    var a = +x.amount || 0; all += a;
+    if (!isOldExt(x)) return;
+    var sc = x.src && findC(x.src), si = sc && !sc.pending ? profitInfo(sc) : null;
+    pr += a * (si ? si.ratio : estRatio());
+  });
+  return all > 0 ? pr / all : 0;
+}
 function oldExtShare(c){
   var all = 0, old = 0; (c.ext || []).forEach(function(x){ all += +x.amount || 0; if (isOldExt(x)) old += +x.amount || 0; });
   return all > 0 ? old / all : 0;
@@ -2373,7 +2419,7 @@ function contractProfit(c, from, to){
   if (!info) return null;
   var disc = 0; payList(c).forEach(function(p){ if (p.type === DISC) disc += (+p.amount || 0) - (+p.extra || 0); });
   var tot0 = +c.total || 0, ratio = disc > 0 && tot0 - disc > 0 ? (info.prem - disc) / (tot0 - disc) : info.ratio;
-  var estShare = info.prem > 0 ? info.estPart / info.prem : 0, oldShare = oldExtShare(c) * estRatio();
+  var estShare = info.prem > 0 ? info.estPart / info.prem : 0, oldShare = extProfitRate(c);
   var base = (+c.total || 0) - info.prem, cumColl = 0, cumProfit = 0;
   payList(c).slice().sort(function(a, b){ return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; }).forEach(function(p){
     if (!realPay(p)) return;
@@ -3415,6 +3461,13 @@ $('main').addEventListener('click', function(e){
     S.join.name = $('jn-name').value; S.join.months = $('jn-months').value; S.join.first = $('jn-first').value; S.join.plan = $('jn-plan').value;
     if (S.join.extra.indexOf(an) < 0) S.join.extra.push(an); S.join.sel[an] = true; S.confirm = null; renderAll();
   } else if (act === 'joinDo'){ doJoin(c);
+  } else if (act === 'mvStart'){ S.mv = { n: c.n, to: null }; S.confirm = null; renderAll();
+  } else if (act === 'mvCancel'){ S.mv = null; S.confirm = null; renderAll();
+  } else if (act === 'mvPick'){
+    var mn = parseInt(($('mv-n') || {}).value, 10), mc = findC(mn);
+    if (!mc || mc.n === c.n || mc.pending){ toast('رقم العقد مش موجود'); return; }
+    S.mv.to = mn; S.confirm = null; renderAll();
+  } else if (act === 'mvDo'){ doMove(c);
   } else if (act === 'extOld'){
     if (!isOwner()) return;
     (c.ext || []).forEach(function(x){ if (x.id === btn.dataset.p) x.old = !isOldExt(x); }); saveContract(c); renderAll();
@@ -3522,6 +3575,7 @@ $('main').addEventListener('change', function(e){
   var t = e.target, s = t.dataset.s;
   if (t.tagName === 'SELECT' && t.dataset.d && S.draft){ S.draft[t.dataset.d] = t.value; return; }
   if (t.dataset.split){ var w = $(t.dataset.split); if (w) w.hidden = t.value !== SPLIT; return; }
+  if (t.dataset.mvto && S.mv){ S.mv.to = +t.dataset.mvto; S.confirm = null; renderAll(); return; }
   if (t.dataset.jn && S.join){
     S.join.sel[t.dataset.jn] = t.checked; S.join.name = $('jn-name').value; S.join.months = $('jn-months').value; S.join.first = $('jn-first').value; S.join.plan = $('jn-plan').value;
     S.confirm = null; renderAll(); return;
