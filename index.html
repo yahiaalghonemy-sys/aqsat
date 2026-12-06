@@ -544,20 +544,24 @@ function calc(c){
     days = Math.max(0, Math.round((today - due) / 86400000));
     lm = lateMonths(due, today);
   }
-  var status;
-  if (!c.sold || isNaN(pd(c.sold))) status = 'تاريخ البيع غلط';
-  else if (pd(c.sold) > today) status = 'تاريخ البيع في المستقبل';
+  var status, warn = '';
+  // a missing or future sale date is a data problem to fix, but it must not hide the contract: the schedule runs from the first installment
+  if (!c.sold || isNaN(pd(c.sold))) warn = 'تاريخ البيع مش متسجل';
+  else if (pd(c.sold) > today) warn = 'تاريخ البيع في المستقبل';
+  if (!bg || isNaN(bg)) status = 'بيانات ناقصة';
   else if (settled) status = 'اتقفل بتسوية';
   else if (rem <= 0) status = 'خلصان';
   else if (late <= minLate) status = AO ? 'مستأذن' : 'منتظم';
   else status = lm <= 1 ? 'متأخر شهر' : 'متعثر';
   // the owner's «Archive» sheet: closed or folded into a merged account, not counted anywhere even if a balance is left
   if (c.cat === ARCH && status !== 'خلصان' && status !== 'اتقفل بتسوية') status = 'أرشيف';
+  if (!warn && !(K > 0) && status !== 'خلصان') warn = 'الشهور أو الإجمالي ناقص';
   var last = null; pays.forEach(function(p){ if (!last || p.date > last) last = p.date; });
   var pct = total > 0 ? Math.max(0, Math.min(100, Math.round(AC / total * 100))) : 100;
   return { L: cur, A: A, cum: cum, bg: bg, paid: Y, instPaid: AC, rem: rem, late: late, next: next, days: days, lm: lm, status: status,
-           X: X, Xraw: Xraw, AO: AO, cov: cov, last: last, extras: AA, settled: settled, pct: pct, extrasPaid: AB };
+           X: X, Xraw: Xraw, AO: AO, cov: cov, last: last, extras: AA, settled: settled, pct: pct, extrasPaid: AB, warn: warn };
 }
+function needsReview(c, k){ return c.cat !== ARCH && !c.pending && (!!k.warn || k.status === 'بيانات ناقصة'); }
 /* late duration in months: any day into a month counts as a whole month (63 days = 3 months) */
 function personKey(n){ return arNorm(String(n || '').replace(/\(.*?\)/g, ' ')).replace(/عبد\s+/g, 'عبد').trim().split(/\s+/).slice(0, 2).join(' '); }
 function mergeSugHtml(){
@@ -1428,7 +1432,7 @@ function cCard(c, k){
   else foot = '<span>المتبقي ' + fmt(k.rem) + ' جنيه</span><span>' + (k.next ? 'القسط الجاي ' + fmtDate(k.next) : '') + '</span>';
   return '<button type="button" class="card c-card ' + cardClass(k.status) + '" data-act="open" data-id="' + c.n + '">' +
     '<div class="c-top"><b>' + esc(c.name) + '</b>' + chipFor(k.status) + '</div>' +
-    '<div class="c-sub">#' + c.n + (c.device ? ' · ' + esc(c.device) : '') + (c.phone ? ' · ' + esc(c.phone) : '') + '</div>' +
+    '<div class="c-sub">#' + c.n + (c.device ? ' · ' + esc(c.device) : '') + (c.phone ? ' · ' + esc(c.phone) : '') + (needsReview(c, k) ? ' · <b style="color:var(--warn-ink)">' + esc(k.warn || 'بيانات ناقصة') + '</b>' : '') + '</div>' +
     '<div class="bar"><i style="width:' + k.pct + '%"></i></div>' +
     '<div class="c-foot">' + foot + '</div></button>';
 }
@@ -1511,6 +1515,7 @@ function rowsFor(){
     } else if (S.filter === 'work'){ if (!WORK[k.status]) return false; }
     else if (S.filter === 'done'){ if (!DONE[k.status]) return false; }
     else if (S.filter === 'pend'){ if (!c.pending) return false; }
+    else if (S.filter === 'rev'){ if (!needsReview(c, k)) return false; }
     else if (S.filter !== 'all' && k.status !== S.filter) return false;
     return advPass(c, k);
   });
@@ -1730,6 +1735,8 @@ function renderList(){
   h += '<input id="search" data-s="q" type="search" value="' + esc(S.q) + '" placeholder="دوّر بالاسم أو رقم العقد أو الموبايل أو الجهاز أو الضامن" aria-label="بحث" enterkeyhint="search">';
   var fl = [['work', 'الشغالين'], ['متأخر شهر', 'متأخر شهر'], ['متعثر', 'متعثر'], ['منتظم', 'منتظم'], ['مستأذن', 'مستأذن'], ['done', 'الأرشيف'], ['all', 'الكل']];
   if (pendN) fl.splice(1, 0, ['pend', 'لسه حسبتهم (' + pendN + ')']);
+  var revN = S.contracts.filter(function(x){ return needsReview(x, calc(x)); }).length;
+  if (revN) fl.push(['rev', 'محتاجة مراجعة (' + revN + ')']);
   h += '<div class="filters">' + fl.map(function(f){
     return '<button type="button" data-act="filter" data-f="' + f[0] + '" aria-pressed="' + (S.filter === f[0]) + '">' + f[1] + '</button>';
   }).join('') + '</div>';
@@ -1954,6 +1961,7 @@ function renderDetail(c){
   if (c.gphone && isLate) acts += '<a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.gphone, 'السلام عليكم، تذكير من ' + S.set.shop + ' بخصوص قسط ' + c.name + ' المتأخر. ممكن تبلّغه؟ شكرًا.')) + '">كلّم الضامن</a>';
   if (isOwner()) acts += '<button type="button" class="btn small ghost" data-act="edit" data-id="' + c.n + '">تعديل البيانات</button>';
   h += '<div class="actions">' + acts + '</div></div>';
+  if (needsReview(c, k)) h += '<p class="note" style="color:var(--warn-ink)">محتاج مراجعة: ' + esc(k.warn || 'أول قسط وتاريخ البيع مش متسجلين') + '.' + (isOwner() ? ' صلّحه من «تعديل البيانات».' : '') + '</p>';
 
   if (!k.settled && k.rem > 0){
     var def = isLate ? Math.min(k.late, k.rem) : Math.min(k.L, k.rem);
