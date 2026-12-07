@@ -4100,8 +4100,10 @@ if (cfg && cfg.apiKey && cfg.apiKey.indexOf('PASTE') < 0){
   const readNid = async (dataUrl) => {
     if (!aiModel){
       const B2 = 'https://www.gstatic.com/firebasejs/12.18.0/';
-      const [a2, aiM] = await Promise.all([import(B2 + 'firebase-app.js'), import(B2 + 'firebase-ai.js')]);
+      const [a2, aiM, acM] = await Promise.all([import(B2 + 'firebase-app.js'), import(B2 + 'firebase-ai.js'), import(B2 + 'firebase-app-check.js')]);
       const app2 = a2.getApps().find((x) => x.name === 'ai') || a2.initializeApp(cfg, 'ai');
+      // App Check (reCAPTCHA, public site key) is required by Firebase AI Logic
+      try { acM.initializeAppCheck(app2, { provider: new acM.ReCaptchaEnterpriseProvider(window.APP_CONFIG.recaptchaKey || '6Lc2yEEuAAAAAET2jPVrZTpcmjlhOpMeON54VXt1'), isTokenAutoRefreshEnabled: true }); } catch (e) {}
       const ai = aiM.getAI(app2, { backend: new aiM.GoogleAIBackend() });
       aiModel = (name) => aiM.getGenerativeModel(ai, { model: name, generationConfig: { temperature: 0 } });
     }
