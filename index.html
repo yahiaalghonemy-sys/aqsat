@@ -385,6 +385,10 @@ a{color:var(--accent)}
 .nid-cmp img{display:block;width:100%;border-radius:6px;margin-top:4px}
 .nid-full{margin:8px 0 12px}.nid-full summary{cursor:pointer;color:var(--sec,#2563eb)}
 .nidv .nid-img{display:block;width:auto;max-width:100%;max-height:34vh;margin:0 auto 12px;border-radius:8px;background:none;object-fit:contain}
+.pview{align-items:center;justify-content:safe center;overflow-y:auto}
+.pview > *{width:min(100%,760px);flex-shrink:0}
+.pview > img{width:auto;max-height:68vh}
+.pview .two:has(> :nth-child(3)){grid-template-columns:2fr 2fr 1fr}
 .crop{background:#0b1220;gap:10px;justify-content:flex-start;padding-top:calc(14px + env(safe-area-inset-top));overflow-y:auto}
 .crop-msg{color:#fff;margin:0;text-align:center;font-size:.95rem;line-height:1.6}
 .crop-area{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
@@ -2023,8 +2027,35 @@ function findCards(img){
   boxes.sort(function(a, b){ return b.a - a.a; });
   boxes = boxes.slice(0, 2);
   // one blob only and it looks like two cards stacked: split it at the middle
-  if (boxes.length === 1){ var bx = boxes[0]; if (bx.h / bx.w > 1.05) boxes = [{ x: bx.x, y: bx.y, w: bx.w, h: Math.floor(bx.h / 2) }, { x: bx.x, y: bx.y + Math.ceil(bx.h / 2), w: bx.w, h: Math.floor(bx.h / 2) }]; }
-  boxes.sort(function(a, b){ return Math.abs(a.y - b.y) > Math.min(a.h, b.h) / 2 ? a.y - b.y : b.x - a.x; });  // top first; side by side: right first
+  if (boxes.length === 1){
+    var bx = boxes[0];
+    if (bx.h / bx.w > 1.05) boxes = [{ x: bx.x, y: bx.y, w: bx.w, h: Math.floor(bx.h / 2) }, { x: bx.x, y: bx.y + Math.ceil(bx.h / 2), w: bx.w, h: Math.floor(bx.h / 2) }];
+    else if (bx.w / bx.h > 2.3) boxes = [{ x: bx.x, y: bx.y, w: Math.floor(bx.w / 2), h: bx.h }, { x: bx.x + Math.ceil(bx.w / 2), y: bx.y, w: Math.floor(bx.w / 2), h: bx.h }];  // two cards side by side, touching
+  }
+  // tighten each box to its own ink (a middle split can leave a sliver of the other card)
+  boxes = boxes.map(function(b){
+    var X0 = Math.round(b.x), Y0 = Math.round(b.y), X1 = Math.min(SW, Math.round(b.x + b.w)), Y1 = Math.min(SH, Math.round(b.y + b.h));
+    var col = function(x){ var t = 0; for (var y = Y0; y < Y1; y++) t += m[y * SW + x]; return t / (Y1 - Y0); };
+    var row = function(y){ var t = 0; for (var x = X0; x < X1; x++) t += m[y * SW + x]; return t / (X1 - X0); };
+    var lim = 0.12, a = X0, z = X1 - 1, u = Y0, v = Y1 - 1;
+    while (a < z && col(a) < lim) a++; while (z > a && col(z) < lim) z--;
+    // a thin stripe at the edge that belongs to the neighbour: skip a band, then a gap
+    var skipEdge = function(i, step, end){ var j = i, run = 0; while (j !== end && col(j) >= lim && run < (X1 - X0) * 0.06){ j += step; run++; } if (run < (X1 - X0) * 0.06 && j !== end && col(j) < lim){ while (j !== end && col(j) < lim) j += step; return j; } return i; };
+    a = skipEdge(a, 1, z); z = skipEdge(z, -1, a);
+    while (u < v && row(u) < lim) u++; while (v > u && row(v) < lim) v--;
+    return (z - a > b.w * 0.5 && v - u > b.h * 0.5) ? { x: a, y: u, w: z - a + 1, h: v - u + 1 } : b;
+  });
+  // which one is the back: it has the big barcode, so its lower part is much darker
+  if (boxes.length === 2){
+    var dark = function(b){
+      var t = 0, n = 0, y0 = Math.round(b.y + b.h * 0.65), y1 = Math.round(b.y + b.h * 0.95), x0 = Math.round(b.x + b.w * 0.1), x1 = Math.round(b.x + b.w * 0.9);
+      for (var yy = y0; yy < y1; yy++) for (var xx = x0; xx < x1; xx++){ var k = (yy * SW + xx) * 4; t += (px[k] + px[k + 1] + px[k + 2]) < 300 ? 1 : 0; n++; }
+      return n ? t / n : 0;
+    };
+    var d0 = dark(boxes[0]), d1 = dark(boxes[1]);
+    if (Math.abs(d0 - d1) > 0.08) boxes.sort(function(a, b){ return dark(a) - dark(b); });  // front first
+    else boxes.sort(function(a, b){ return Math.abs(a.y - b.y) > Math.min(a.h, b.h) / 2 ? a.y - b.y : b.x - a.x; });
+  }
   return boxes.map(function(b){
     var pad = 4 / sc, X = Math.max(0, b.x / sc - pad), Y = Math.max(0, b.y / sc - pad);
     return { x: X, y: Y, w: Math.min(img.width - X, b.w / sc + 2 * pad), h: Math.min(img.height - Y, b.h / sc + 2 * pad) };
@@ -2081,11 +2112,11 @@ function savePhoto(pc, kind, data){
 function scanPrevHtml(){
   if (!S.scanPrev) return '';
   var P = S.scanPrev;
-  return '<div class="pview" role="dialog" aria-label="البطاقة بعد القص"><p style="color:#fff;margin:0;text-align:center">' + (P.data ? 'لقيت ' + P.n + (P.n > 1 ? ' وش وضهر' : ' بطاقة') + ' وقصيتهم. لو مظبوطين دوس حفظ.' : 'مقدرتش ألاقي البطاقات في الملف، ممكن تحفظه زي ما هو.') + '</p>' +
+  return '<div class="pview" role="dialog" aria-label="البطاقة بعد القص"><p style="color:#fff;margin:0;text-align:center">' + (P.data ? (P.n > 1 ? 'قصيت البطاقة وحطيت الوش فوق والضهر تحت. لو مظبوطة دوس «حفظ».' : 'لقيت بطاقة واحدة بس وقصيتها. لو مظبوطة دوس «حفظ».') + ' «احفظ الملف زي ما هو» بيحفظ ورقة السكانر الأصلية من غير قص.' : 'مقدرتش ألاقي البطاقات في الملف، ممكن تحفظه زي ما هو.') + '</p>' +
     '<img src="' + (P.data || P.whole) + '" alt="البطاقة"><div class="two">' +
     (P.data ? '<button type="button" class="btn block primary" style="margin:0" data-act="scanSave">حفظ</button>' : '') +
-    '<button type="button" class="btn block' + (P.data ? ' ghost' : ' primary') + '" style="margin:0" data-act="scanWhole">احفظ الملف زي ما هو</button></div>' +
-    '<button type="button" class="btn block ghost" style="margin:0;color:#fff" data-act="scanCancel">إلغاء</button></div>';
+    '<button type="button" class="btn block' + (P.data ? ' ghost crop-ghost' : ' primary') + '" style="margin:0" data-act="scanWhole">احفظ الملف زي ما هو</button>' +
+    '<button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="scanCancel">إلغاء</button></div></div>';
 }
 /* ---------- phone photos of the ID card: find the card, let the user nudge a card-sized box, then put front over back ---------- */
 var CARD_KINDS = ['البطاقة (وش)', 'البطاقة (ضهر)', 'البطاقة (وش وضهر)', 'بطاقة الضامن'];
