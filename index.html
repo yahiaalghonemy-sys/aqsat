@@ -1940,11 +1940,24 @@ function nidRead(c, done){
   });
 }
 function nidStrip(src, cb){
-  // the number sits on the lower right of the card front; if front and back are stacked, the front is the top part
+  // find the front card in the saved photo (front and back may be stacked with a white gap, and may carry white margins),
+  // then cut the number line from its lower right
   var im = new Image();
   im.onload = function(){
-    var W = im.width, ch = Math.min(im.height, W / CARD_RATIO);
-    var sx = W * 0.36, sy = ch * 0.66, sw = W * 0.64, sh = ch * 0.24;
+    var SW = 300, k = SW / im.width, SH = Math.max(1, Math.round(im.height * k));
+    var t = document.createElement('canvas'); t.width = SW; t.height = SH;
+    var g = t.getContext('2d'); g.drawImage(im, 0, 0, SW, SH);
+    var px = g.getImageData(0, 0, SW, SH).data;
+    var white = function(x, y){ var i = (y * SW + x) * 4; return Math.min(px[i], px[i + 1], px[i + 2]) > 232; };
+    var rowW = function(y){ var n = 0; for (var x = 0; x < SW; x++) n += white(x, y) ? 1 : 0; return n / SW; };
+    var top = 0; while (top < SH - 1 && rowW(top) > 0.9) top++;
+    var bot = top + Math.round(SW / CARD_RATIO * 0.6);
+    while (bot < SH && rowW(bot) < 0.97) bot++;
+    if (bot >= SH) bot = Math.min(SH, top + Math.round(SW / CARD_RATIO));
+    var colW = function(x){ var n = 0; for (var y = top; y < bot; y++) n += white(x, y) ? 1 : 0; return n / Math.max(1, bot - top); };
+    var l = 0, r = SW - 1; while (l < r && colW(l) > 0.9) l++; while (r > l && colW(r) > 0.9) r--;
+    var fx = l / k, fy = top / k, fw = (r - l + 1) / k, fh = (bot - top) / k;
+    var sx = fx + fw * 0.36, sy = fy + fh * 0.68, sw = fw * 0.64, sh = fh * 0.2;
     var cv = document.createElement('canvas'); cv.width = 900; cv.height = Math.round(900 * sh / sw);
     cv.getContext('2d').drawImage(im, sx, sy, sw, sh, 0, 0, cv.width, cv.height);
     cb(cv.toDataURL('image/jpeg', 0.85));
