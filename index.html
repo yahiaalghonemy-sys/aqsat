@@ -1920,7 +1920,7 @@ function nidRead(c, done){
     var t = String(e && (e.code || e.message) || e);
     S.nidRes = { c: c.n, err: /app.?check|403|PERMISSION|API_NOT|not been used|disabled|SERVICE_DISABLED/i.test(t)
       ? 'خدمة Gemini لسه مش متفعّلة في Firebase (أو محتاجة App Check). محتاج تتفعّل مرة واحدة من الكونسول.'
-      : 'حصل خطأ وأنا بقرا الصورة: ' + t.slice(0, 140) };
+      : /timeout/.test(t) ? 'القراءة اتأخرت أوي. جرّب تاني، ولو فضلت كده يبقى النت ضعيف.' : 'حصل خطأ وأنا بقرا الصورة: ' + t.slice(0, 140) };
     if (done){ toast(S.nidRes.err); S.nidRes = null; }
     renderAll();
   });
@@ -4112,8 +4112,11 @@ if (cfg && cfg.apiKey && cfg.apiKey.indexOf('PASTE') < 0){
       'Read the 14-digit national ID number (الرقم القومي) printed on the front in Arabic-Indic digits, usually at the bottom. ' +
       'Reply with the 14 digits only, in Western digits 0-9, no spaces. If you cannot read all 14 digits with confidence, reply NONE. Do not guess.';
     let last;
-    for (const m of ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-2.5-flash']){
-      try { const r = await aiModel(m).generateContent([ask, img]); return r.response.text(); }
+    for (const m of ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash']){  // lite answers in seconds; the bigger models took over a minute
+      try {
+        const r = await Promise.race([aiModel(m).generateContent([ask, img]), new Promise((_, no) => setTimeout(() => no(new Error('timeout: Gemini took too long')), 60000))]);
+        return r.response.text();
+      }
       catch (e) { last = e; if (!/not.?found|404|unsupported|is not supported/i.test(String(e && e.message))) throw e; }
     }
     throw last;
