@@ -1867,6 +1867,7 @@ function photosHtml(c){
     return '<figure><button type="button" class="pthumb" data-act="photoView" data-p="' + esc(x.id) + '"><img src="' + x.data + '" alt="' + esc(x.kind) + '" loading="lazy"></button><figcaption>' + esc(x.kind) + '</figcaption></figure>';
   }).join('') + '</div>';
   var jf = ph.filter(function(x){ return x.kind === 'البطاقة (وش)'; }).pop(), jb = ph.filter(function(x){ return x.kind === 'البطاقة (ضهر)'; }).pop();
+  if (cardPhotoFor(c.n)) h += '<button type="button" class="btn block" style="margin:10px 0 0" data-act="nidReadC">اقرا الرقم القومي من صورة البطاقة</button>';
   if (jf && jb) h += '<button type="button" class="btn block" style="margin:10px 0 0" data-act="photoJoin" data-p="' + esc(jf.id) + '" data-f="' + esc(jb.id) + '">اجمع الوش والضهر في صورة واحدة</button>';
   h += '<div class="pay-form" style="margin-top:10px"><div class="field wide" style="margin:0"><label for="ph-kind">نوع الصورة</label><select id="ph-kind">' + opts(PHOTO_KINDS, PHOTO_KINDS[0]) + '</select></div></div>' +
     '<button type="button" class="btn block primary" style="margin:0 0 8px" data-act="camOpen">صوّر البطاقة بإطار على مقاسها</button>' +
@@ -1874,11 +1875,71 @@ function photosHtml(c){
     '<div class="two"><label class="btn block ghost" style="margin:0;text-align:center;cursor:pointer">صوّر عادي<input type="file" accept="image/*" capture="environment" data-s="photo" hidden></label>' +
     '<label class="btn block ghost" style="margin:0;text-align:center;cursor:pointer">اختار من المعرض<input type="file" accept="image/*" multiple data-s="photo" hidden></label></div>' +
     (S.photoErr ? '<p class="note">الصور محتاجة تحديث قواعد Firebase.</p>' : '') + '<p class="sub" style="margin:8px 0 0">عشان الوش والضهر يطلعوا في صورة واحدة، خلّي النوع <b>«البطاقة (وش وضهر)»</b>: صوّر الوش، والتطبيق هيطلب منك الضهر بعده، أو اختار الصورتين من المعرض مرة واحدة. الصورة بتتصغّر قبل ما تترفع.</p></details></div>';
-  h += camHtml() + scanPrevHtml() + cropHtml();
+  h += camHtml() + scanPrevHtml() + cropHtml() + nidResHtml(c);
   var v = S.photoView && ph.filter(function(x){ return x.id === S.photoView; })[0];
   if (v) h += '<div class="pview" role="dialog" aria-label="' + esc(v.kind) + '"><img src="' + v.data + '" alt="' + esc(v.kind) + '"><div class="two"><button type="button" class="btn block" style="margin:0" data-act="photoClose">قفل</button>' +
     (isOwner() ? '<button type="button" class="btn block' + (S.confirm === 'ph:' + v.id ? ' danger' : ' ghost') + '" style="margin:0" data-act="photoDel" data-p="' + esc(v.id) + '">' + (S.confirm === 'ph:' + v.id ? 'تأكيد المسح' : 'مسح الصورة') + '</button>' : '') + '</div></div>';
   return h;
+}
+/* ---------- national ID: what the 14 digits say, and reading them off the card photo with Gemini ---------- */
+var NID_GOV = { '01': 'القاهرة', '02': 'الإسكندرية', '03': 'بورسعيد', '04': 'السويس', '11': 'دمياط', '12': 'الدقهلية', '13': 'الشرقية', '14': 'القليوبية',
+  '15': 'كفر الشيخ', '16': 'الغربية', '17': 'المنوفية', '18': 'البحيرة', '19': 'الإسماعيلية', '21': 'الجيزة', '22': 'بني سويف', '23': 'الفيوم', '24': 'المنيا',
+  '25': 'أسيوط', '26': 'سوهاج', '27': 'قنا', '28': 'أسوان', '29': 'الأقصر', '31': 'البحر الأحمر', '32': 'الوادي الجديد', '33': 'مطروح', '34': 'شمال سيناء',
+  '35': 'جنوب سيناء', '88': 'مولود برّه مصر' };
+function nidDigits(v){ return String(v || '').replace(/[٠-٩]/g, function(ch){ return String(ch.charCodeAt(0) - 1632); }).replace(/[۰-۹]/g, function(ch){ return String(ch.charCodeAt(0) - 1776); }).replace(/\D/g, ''); }
+function nidInfo(v){
+  var n = nidDigits(v);
+  if (!n) return null;
+  if (n.length !== 14) return { ok: false, msg: 'الرقم القومي ' + n.length + ' رقم، المفروض 14' };
+  var cen = n[0] === '2' ? 1900 : n[0] === '3' ? 2000 : 0, y = cen + +n.slice(1, 3), m = +n.slice(3, 5), d = +n.slice(5, 7), gov = NID_GOV[n.slice(7, 9)];
+  var dt = new Date(y, m - 1, d);
+  if (!cen || dt.getMonth() !== m - 1 || dt.getDate() !== d || dt > new Date()) return { ok: false, msg: 'تاريخ الميلاد اللي في الرقم مش سليم، راجع الأرقام' };
+  if (!gov) return { ok: false, msg: 'كود المحافظة (' + n.slice(7, 9) + ') مش موجود، راجع الأرقام' };
+  var age = new Date().getFullYear() - y - ((new Date().getMonth() < m - 1 || (new Date().getMonth() === m - 1 && new Date().getDate() < d)) ? 1 : 0);
+  return { ok: true, n: n, msg: 'مواليد ' + d + '/' + m + '/' + y + ' (' + age + ' سنة) · ' + (+n[12] % 2 ? 'ذكر' : 'أنثى') + ' · ' + gov };
+}
+function nidHintHtml(v){
+  var i = nidInfo(v); if (!i) return '';
+  return '<small style="display:block;margin-top:4px;color:' + (i.ok ? 'var(--good)' : 'var(--bad)') + '">' + esc(i.msg) + '</small>';
+}
+function cardPhotoFor(n){
+  var ph = photosFor(n), pick = function(k){ return ph.filter(function(x){ return x.kind === k; }).pop(); };
+  return pick('البطاقة (وش)') || pick('البطاقة (وش وضهر)') || null;
+}
+function nidRead(c, done){
+  var p = cardPhotoFor(c.n);
+  if (!p){ toast('ارفع صورة وش البطاقة الأول'); return; }
+  if (!window.FB || !FB.readNid){ toast('القراءة محتاجة نت'); return; }
+  S.nidRes = { c: c.n, busy: true }; renderAll();
+  FB.readNid(p.data).then(function(txt){
+    var all = nidDigits(String(txt || '').replace(/\s+/g, '')), m = all.match(/[23]\d{13}/);
+    S.nidRes = m ? { c: c.n, val: m[0] } : { c: c.n, err: 'مقدرتش أقرا الرقم من الصورة. صوّر الوش تاني بنور كويس من غير انعكاس.' };
+    if (done){ if (m) done(m[0]); else toast(S.nidRes.err); S.nidRes = null; }
+    renderAll();
+  }).catch(function(e){
+    var t = String(e && (e.code || e.message) || e);
+    S.nidRes = { c: c.n, err: /app.?check|403|PERMISSION|API_NOT|not been used|disabled|SERVICE_DISABLED/i.test(t)
+      ? 'خدمة Gemini لسه مش متفعّلة في Firebase (أو محتاجة App Check). محتاج تتفعّل مرة واحدة من الكونسول.'
+      : 'حصل خطأ وأنا بقرا الصورة: ' + t.slice(0, 140) };
+    if (done){ toast(S.nidRes.err); S.nidRes = null; }
+    renderAll();
+  });
+}
+function nidResHtml(c){
+  var R = S.nidRes; if (!R || String(R.c) !== String(c.n) || S.view !== 'detail') return '';
+  var h = '<div class="pview" role="dialog" aria-label="الرقم القومي"><div class="card" style="margin:0">';
+  if (R.busy) return h + '<p style="margin:0;text-align:center">بقرا الرقم القومي من صورة البطاقة...</p></div></div>';
+  if (R.err) return h + '<p class="err" style="margin:0 0 10px">' + esc(R.err) + '</p><button type="button" class="btn block" style="margin:0" data-act="nidClose">قفل</button></div></div>';
+  var i = nidInfo(R.val), same = nidDigits(c.nid) === R.val;
+  h += '<p class="sub" style="margin:0">الرقم اللي اتقرا من البطاقة:</p><p dir="ltr" style="font-size:1.6rem;font-weight:700;letter-spacing:2px;text-align:center;margin:8px 0">' + esc(R.val) + '</p>' +
+    nidHintHtml(R.val) + '<p class="sub" style="margin:8px 0">قارنه بالبطاقة قبل الحفظ.</p>';
+  var p = cardPhotoFor(c.n); if (p) h += '<img src="' + p.data + '" alt="وش البطاقة" style="width:100%;border-radius:8px;margin-bottom:10px">';
+  if (c.nid && !same) h += '<p class="note">المكتوب دلوقتي في بيانات العميل: <b dir="ltr">' + esc(c.nid) + '</b></p>';
+  if (same) h += '<p class="note" style="background:var(--sec-soft)">نفس الرقم المكتوب في بيانات العميل.</p>';
+  h += '<div class="two">' + (isOwner() && !same ? '<button type="button" class="btn block primary" style="margin:0" data-act="nidSave"' + (i && i.ok ? '' : ' disabled') + '>احفظه في بيانات العميل</button>' : '') +
+    '<button type="button" class="btn block" style="margin:0" data-act="nidClose">قفل</button></div>' +
+    (!isOwner() && !same ? '<p class="sub" style="margin:8px 0 0">الحفظ من حساب صاحب المحل بس.</p>' : '');
+  return h + '</div></div>';
 }
 /* ---------- ID card helpers: camera with a card-sized frame, and auto-cropping a scanned page with both sides ---------- */
 var CARD_RATIO = 85.6 / 54;  // national ID card
@@ -2187,7 +2248,9 @@ function renderForm(){
   var pc = d.editId && d.pending ? findC(d.editId) : null;
   return (pc ? '<p class="note">بتكمّل حسبة العميل. المقدم (' + fmt(pc.down) + ' جنيه) اتسجل في الدرج يوم ' + fmtISO(pc.downDate || pc.sold) + ' ومش هيتسجل تاني.</p>' : '') +
     '<div class="card">' + fld('name', 'اسم العميل', 'name', d) +
-    '<div class="two">' + fld('phone', 'الموبايل (واتساب)', 'phone', d, tel) + fld('nid', 'الرقم القومي', 'nid', d, 'type="text" inputmode="numeric"') + '</div>' +
+    '<div class="two">' + fld('phone', 'الموبايل (واتساب)', 'phone', d, tel) + fld('nid', 'الرقم القومي', 'nid', d, 'type="text" inputmode="numeric" dir="ltr" style="text-align:right"') + '</div>' +
+    '<div id="nidHint">' + nidHintHtml(d.nid) + '</div>' +
+    (d.editId && findC(d.editId) && cardPhotoFor(d.editId) ? '<button type="button" class="btn block ghost" style="margin:0 0 10px" data-act="nidReadF">' + (S.nidRes && S.nidRes.busy ? 'بقرا الرقم...' : 'اقرا الرقم القومي من صورة البطاقة') + '</button>' : '') +
     fld('device', 'الجهاز', 'device', d) +
     '<div class="field"><label for="f-cat">التصنيف</label><select id="f-cat" data-d="cat">' + catOpts(d.cat) + '</select></div>' +
     fld('email', 'جيميل العميل (عشان يشوف كشف حسابه)', 'email', d, 'type="email" dir="ltr" style="text-align:right" autocomplete="off"') +
@@ -3482,6 +3545,11 @@ $('main').addEventListener('click', function(e){
   if (act === 'copyRes'){ copyText(resText()); return; }
   if (act === 'copyDay'){ copyText(dayText()); return; }
   if (act === 'saveC'){ saveFromDraft(); return; }
+  if (act === 'nidReadF'){
+    var fc = S.draft && findC(S.draft.editId); if (!fc || (S.nidRes && S.nidRes.busy)) return;
+    nidRead(fc, function(v){ if (S.draft){ S.draft.nid = v; } toast('اتكتب الرقم القومي من البطاقة. راجعه وبعدين احفظ.'); });
+    return;
+  }
   if (act === 'addCash'){
     var ca = parseFloat($('cs-amt').value);
     if (!(ca > 0)){ toast('اكتب سعر البيع'); return; }
@@ -3729,6 +3797,13 @@ $('main').addEventListener('click', function(e){
     savePhoto(c, act === 'scanSave' ? 'البطاقة (وش وضهر)' : (($('ph-kind') || {}).value || 'أخرى'), act === 'scanSave' ? SP.data : SP.whole);
     S.scanPrev = null; renderAll();
   } else if (act === 'scanCancel'){ S.scanPrev = null; renderAll();
+  } else if (act === 'nidReadC'){ nidRead(c);
+  } else if (act === 'nidClose'){ S.nidRes = null; renderAll();
+  } else if (act === 'nidSave'){
+    if (!isOwner() || !S.nidRes || !S.nidRes.val) return;
+    var oldNid = c.nid || ''; c.nid = S.nidRes.val; saveContract(c);
+    logAct('الرقم القومي من البطاقة', c.name + ' (#' + c.n + '): ' + (oldNid ? oldNid + ' ← ' : '') + c.nid, c.n);
+    S.nidRes = null; renderAll(); toast('اتحفظ الرقم القومي');
   } else if (act === 'photoJoin'){
     var jl = photosFor(c.n), ja = jl.filter(function(x){ return x.id === btn.dataset.p; })[0], jb2 = jl.filter(function(x){ return x.id === btn.dataset.f; })[0];
     if (!ja || !jb2) return;
@@ -3902,6 +3977,7 @@ $('main').addEventListener('input', function(e){
   if (!f || !S.draft) return;
   S.draft[f] = t.value;
   var pv = $('preview'); if (pv) pv.textContent = formPreview(S.draft);
+  if (f === 'nid'){ var nh = $('nidHint'); if (nh) nh.innerHTML = nidHintHtml(S.draft.nid); }
   if (f === 'phone' || f === 'nid' || f === 'gphone' || f === 'name'){ var cr = $('credit'); if (cr) cr.innerHTML = creditHtml(S.draft); }
 });
 $('main').addEventListener('keydown', function(e){
@@ -4020,7 +4096,28 @@ if (cfg && cfg.apiKey && cfg.apiKey.indexOf('PASTE') < 0){
   catch (e) { db = fsM.getFirestore(app); }
   const ref = (p) => fsM.doc(db, ...p.split('/'));
   const chg = (snap) => snap.docChanges().map((c) => ({ type: c.type, id: c.doc.id, data: c.doc.data() }));
+  let aiModel = null;
+  const readNid = async (dataUrl) => {
+    if (!aiModel){
+      const B2 = 'https://www.gstatic.com/firebasejs/12.18.0/';
+      const [a2, aiM] = await Promise.all([import(B2 + 'firebase-app.js'), import(B2 + 'firebase-ai.js')]);
+      const app2 = a2.getApps().find((x) => x.name === 'ai') || a2.initializeApp(cfg, 'ai');
+      const ai = aiM.getAI(app2, { backend: new aiM.GoogleAIBackend() });
+      aiModel = (name) => aiM.getGenerativeModel(ai, { model: name, generationConfig: { temperature: 0 } });
+    }
+    const img = { inlineData: { data: dataUrl.split(',')[1], mimeType: 'image/jpeg' } };
+    const ask = 'This is a photo of an Egyptian national ID card (the front, maybe with the back under it). ' +
+      'Read the 14-digit national ID number (الرقم القومي) printed on the front in Arabic-Indic digits, usually at the bottom. ' +
+      'Reply with the 14 digits only, in Western digits 0-9, no spaces. If you cannot read all 14 digits with confidence, reply NONE. Do not guess.';
+    let last;
+    for (const m of ['gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-2.5-flash']){
+      try { const r = await aiModel(m).generateContent([ask, img]); return r.response.text(); }
+      catch (e) { last = e; if (!/not.?found|404|unsupported|is not supported/i.test(String(e && e.message))) throw e; }
+    }
+    throw last;
+  };
   window.FB = {
+    readNid,
     onAuth: (cb) => authM.onAuthStateChanged(auth, (u) => cb(u ? { email: u.email, name: u.displayName || '' } : null)),
     signIn: () => { const p = new authM.GoogleAuthProvider(); return authM.signInWithPopup(auth, p).catch((e) => {
       if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) return authM.signInWithRedirect(auth, p);
