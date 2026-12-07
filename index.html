@@ -376,6 +376,9 @@ a{color:var(--accent)}
 .pgrid figcaption{font-size:.75rem;color:var(--muted);text-align:center;margin-top:3px}
 .pview{position:fixed;inset:0;z-index:20;background:rgba(5,10,20,.92);display:flex;flex-direction:column;justify-content:center;gap:12px;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
 .pview img{max-width:100%;max-height:78vh;object-fit:contain;margin:0 auto;border-radius:8px;background:#fff}
+.nidv{justify-content:flex-start;overflow-y:auto}
+.nidv .card{margin:auto;width:100%;max-width:520px}
+.nidv .nid-img{display:block;width:auto;max-width:100%;max-height:34vh;margin:0 auto 12px;border-radius:8px;background:none;object-fit:contain}
 .crop{background:#0b1220;gap:10px;justify-content:flex-start;padding-top:calc(14px + env(safe-area-inset-top));overflow-y:auto}
 .crop-msg{color:#fff;margin:0;text-align:center;font-size:.95rem;line-height:1.6}
 .crop-area{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
@@ -1927,13 +1930,13 @@ function nidRead(c, done){
 }
 function nidResHtml(c){
   var R = S.nidRes; if (!R || String(R.c) !== String(c.n) || S.view !== 'detail') return '';
-  var h = '<div class="pview" role="dialog" aria-label="الرقم القومي"><div class="card" style="margin:0">';
+  var h = '<div class="pview nidv" role="dialog" aria-label="الرقم القومي"><div class="card">';
   if (R.busy) return h + '<p style="margin:0;text-align:center">بقرا الرقم القومي من صورة البطاقة...</p></div></div>';
   if (R.err) return h + '<p class="err" style="margin:0 0 10px">' + esc(R.err) + '</p><button type="button" class="btn block" style="margin:0" data-act="nidClose">قفل</button></div></div>';
   var i = nidInfo(R.val), same = nidDigits(c.nid) === R.val;
   h += '<p class="sub" style="margin:0">الرقم اللي اتقرا من البطاقة:</p><p dir="ltr" style="font-size:1.6rem;font-weight:700;letter-spacing:2px;text-align:center;margin:8px 0">' + esc(R.val) + '</p>' +
     nidHintHtml(R.val) + '<p class="sub" style="margin:8px 0">قارنه بالبطاقة قبل الحفظ.</p>';
-  var p = cardPhotoFor(c.n); if (p) h += '<img src="' + p.data + '" alt="وش البطاقة" style="width:100%;border-radius:8px;margin-bottom:10px">';
+  var p = cardPhotoFor(c.n); if (p) h += '<img class="nid-img" src="' + p.data + '" alt="صورة البطاقة">';
   if (c.nid && !same) h += '<p class="note">المكتوب دلوقتي في بيانات العميل: <b dir="ltr">' + esc(c.nid) + '</b></p>';
   if (same) h += '<p class="note" style="background:var(--sec-soft)">نفس الرقم المكتوب في بيانات العميل.</p>';
   h += '<div class="two">' + (isOwner() && !same ? '<button type="button" class="btn block primary" style="margin:0" data-act="nidSave"' + (i && i.ok ? '' : ' disabled') + '>احفظه في بيانات العميل</button>' : '') +
