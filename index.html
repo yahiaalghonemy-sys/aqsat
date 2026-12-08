@@ -388,7 +388,7 @@ a{color:var(--accent)}
 .pview{align-items:center;justify-content:safe center;overflow-y:auto}
 .pview > *{width:min(100%,760px);flex-shrink:0}
 .pview > img{width:auto;max-height:68vh}
-.pview .two:has(> :nth-child(3)){grid-template-columns:2fr 2fr 1fr}
+.pview .two:has(> :nth-child(3)){grid-template-columns:1fr 1fr 1fr}
 .crop{background:#0b1220;gap:10px;justify-content:flex-start;padding-top:calc(14px + env(safe-area-inset-top));overflow-y:auto}
 .crop-msg{color:#fff;margin:0;text-align:center;font-size:.95rem;line-height:1.6}
 .crop-area{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
@@ -1891,7 +1891,8 @@ function photosHtml(c){
   h += camHtml() + scanPrevHtml() + cropHtml() + nidResHtml(c);
   var v = S.photoView && ph.filter(function(x){ return x.id === S.photoView; })[0];
   if (v) h += '<div class="pview" role="dialog" aria-label="' + esc(v.kind) + '"><img src="' + v.data + '" alt="' + esc(v.kind) + '"><div class="two"><button type="button" class="btn block" style="margin:0" data-act="photoClose">قفل</button>' +
-    (isOwner() ? '<button type="button" class="btn block' + (S.confirm === 'ph:' + v.id ? ' danger' : ' ghost') + '" style="margin:0" data-act="photoDel" data-p="' + esc(v.id) + '">' + (S.confirm === 'ph:' + v.id ? 'تأكيد المسح' : 'مسح الصورة') + '</button>' : '') + '</div></div>';
+    '<button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="photoRot" data-p="' + esc(v.id) + '">لف الصورة</button>' +
+    (isOwner() ? '<button type="button" class="btn block' + (S.confirm === 'ph:' + v.id ? ' danger' : ' ghost crop-ghost') + '" style="margin:0" data-act="photoDel" data-p="' + esc(v.id) + '">' + (S.confirm === 'ph:' + v.id ? 'تأكيد المسح' : 'مسح الصورة') + '</button>' : '') + '</div></div>';
   return h;
 }
 /* ---------- national ID: what the 14 digits say, and reading them off the card photo with Gemini ---------- */
@@ -2156,9 +2157,9 @@ function fitBox(W, H, x, y, w, h){
   w *= 1.01; h = w / CARD_RATIO;
   if (w > W){ w = W; h = w / CARD_RATIO; }
   if (h > H){ h = H; w = h * CARD_RATIO; }
-  return { x: Math.min(Math.max(0, cx - w / 2), W - w), y: Math.min(Math.max(0, cy - h / 2), H - h), w: w };
+  return { x: Math.min(Math.max(0, cx - w / 2), W - w), y: Math.min(Math.max(0, cy - h / 2), H - h), w: w, h: h };
 }
-function findCardPhoto(cv){
+function findCardPhoto(cv, free){
   // the card differs from the table/background around it: compare every pixel with the colour of the photo's border
   var SW = 240, sc = SW / cv.width, SH = Math.max(1, Math.round(cv.height * sc));
   var s = document.createElement('canvas'); s.width = SW; s.height = SH;
@@ -2189,14 +2190,21 @@ function findCardPhoto(cv){
     if (!best || n > best.n) best = { n: n, x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
   }
   var W = cv.width, H = cv.height;
+  if (free){
+    // papers (contract, receipt): any shape; when the page fills the photo, start from almost the whole photo
+    if (best && best.n > SW * SH * 0.15 && best.w * best.h < SW * SH * 0.9)
+      return { box: { x: best.x / sc, y: best.y / sc, w: best.w / sc, h: best.h / sc }, found: true, tall: false };
+    return { box: { x: W * 0.02, y: H * 0.02, w: W * 0.96, h: H * 0.96 }, found: false, tall: false };
+  }
   if (best && best.n > SW * SH * 0.06 && best.w * best.h < SW * SH * 0.92 && best.n > best.w * best.h * 0.45)
     return { box: fitBox(W, H, best.x / sc, best.y / sc, best.w / sc, best.h / sc), found: true, tall: best.h > best.w * 1.15 };
   var w0 = Math.min(W * 0.86, H * 0.86 * CARD_RATIO);
-  return { box: { x: (W - w0) / 2, y: (H - w0 / CARD_RATIO) / 2, w: w0 }, found: false, tall: false };
+  return { box: { x: (W - w0) / 2, y: (H - w0 / CARD_RATIO) / 2, w: w0, h: w0 / CARD_RATIO }, found: false, tall: false };
 }
+function cropFree(){ return S.crop && CARD_KINDS.indexOf(S.crop.kind) < 0; }  // papers: box of any shape, no auto-turn
 function cropSet(cv, autoTurn){
-  var r = findCardPhoto(cv);
-  if (autoTurn && r.tall){ cv = rotCanvas(cv); r = findCardPhoto(cv); }
+  var free = cropFree(), r = findCardPhoto(cv, free);
+  if (autoTurn && !free && r.tall){ cv = rotCanvas(cv); r = findCardPhoto(cv); }
   CROP.cv = cv; S.crop.box = r.box; S.crop.found = r.found; S.crop.img = cv.toDataURL('image/jpeg', 0.85); S.crop.step = 'box';
 }
 function cropStart(c, kind, files){
@@ -2216,7 +2224,7 @@ function cropNext(){
 }
 function cropAccept(whole){
   var cr = S.crop, cv = CROP.cv, b = cr.box, c = findC(cr.c); if (!cv || !c) return;
-  var part = whole ? fitCanvas(cv, 0, 0, cv.width, cv.height, 1200) : fitCanvas(cv, b.x, b.y, b.w, b.w / CARD_RATIO, 1000);
+  var part = whole ? fitCanvas(cv, 0, 0, cv.width, cv.height, 1200) : fitCanvas(cv, b.x, b.y, b.w, b.h, cropFree() ? 1500 : 1000);
   CROP.cv = null;
   if (cr.kind === 'البطاقة (وش وضهر)'){
     CROP.done.push(part);
@@ -2227,7 +2235,7 @@ function cropAccept(whole){
 }
 function cropHtml(){
   var cr = S.crop; if (!cr) return '';
-  var h = '<div class="pview crop" role="dialog" aria-label="قص البطاقة">';
+  var h = '<div class="pview crop" role="dialog" aria-label="قص الصورة">';
   if (cr.step === 'load') return h + '<p class="crop-msg">بجهز الصورة...</p></div>';
   if (cr.step === 'back'){
     return h + '<p class="crop-msg">تمام، الوش اتقص. دلوقتي <b>قلب البطاقة وصوّر الضهر</b>.</p><img class="crop-thumb" src="' + cr.front + '" alt="وش البطاقة">' +
@@ -2241,15 +2249,17 @@ function cropHtml(){
       '<button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="cropCancel">إلغاء</button></div>';
   }
   var cv = CROP.cv, W = cv ? cv.width : 1, H = cv ? cv.height : 1, b = cr.box, both = cr.kind === 'البطاقة (وش وضهر)';
-  var lbl = both ? (CROP.done.length ? 'الضهر' : 'الوش') : cr.kind;
-  return h + '<p class="crop-msg"><b>' + esc(lbl) + '</b>: ' + (cr.found ? 'لقيت البطاقة. لو الإطار مش عليها بالظبط، اسحبه أو كبّره من الأركان.' : 'مقدرتش ألاقي البطاقة لوحدي. حط الإطار عليها: اسحبه وكبّره من الأركان.') + '</p>' +
+  var lbl = both ? (CROP.done.length ? 'الضهر' : 'الوش') : cr.kind, free = cropFree();
+  var msg = free ? 'دوس «لف الصورة» لحد ما الورقة تبقى معدولة، وبعدين حط الإطار على الورقة: اسحبه أو اسحب الأركان.'
+    : cr.found ? 'لقيت البطاقة. لو الإطار مش عليها بالظبط، اسحبه أو كبّره من الأركان.' : 'مقدرتش ألاقي البطاقة لوحدي. حط الإطار عليها: اسحبه وكبّره من الأركان.';
+  return h + '<p class="crop-msg"><b>' + esc(lbl) + '</b>: ' + msg + '</p>' +
     '<div class="crop-area"><div class="crop-wrap" id="cropw"><img src="' + cr.img + '" alt="" draggable="false">' +
     '<div class="crop-box" id="cropb" style="' + cropStyle(b, W, H) + '">' + ['tl', 'tr', 'bl', 'br'].map(function(k){ return '<i class="crop-h ' + k + '" data-c="' + k + '"></i>'; }).join('') + '</div></div></div>' +
     '<div class="two"><button type="button" class="btn block primary" style="margin:0" data-act="cropOk">قص</button><button type="button" class="btn block" style="margin:0" data-act="cropRot">لف الصورة</button></div>' +
     '<div class="two"><button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="cropWhole">من غير قص</button><button type="button" class="btn block ghost crop-ghost" style="margin:0" data-act="cropCancel">إلغاء</button></div></div>';
 }
 function cropStyle(b, W, H){
-  return 'left:' + (b.x / W * 100) + '%;top:' + (b.y / H * 100) + '%;width:' + (b.w / W * 100) + '%;height:' + (b.w / CARD_RATIO / H * 100) + '%';
+  return 'left:' + (b.x / W * 100) + '%;top:' + (b.y / H * 100) + '%;width:' + (b.w / W * 100) + '%;height:' + (b.h / H * 100) + '%';
 }
 (function(){
   var drag = null;
@@ -2257,21 +2267,26 @@ function cropStyle(b, W, H){
     if (!S.crop || S.crop.step !== 'box' || !CROP.cv) return;
     var t = e.target.closest ? e.target.closest('.crop-h, .crop-box') : null; if (!t) return;
     var r = $('cropw').getBoundingClientRect();
-    drag = { c: t.dataset.c || '', x: e.clientX, y: e.clientY, k: CROP.cv.width / r.width, b: { x: S.crop.box.x, y: S.crop.box.y, w: S.crop.box.w } };
+    drag = { c: t.dataset.c || '', x: e.clientX, y: e.clientY, k: CROP.cv.width / r.width, b: { x: S.crop.box.x, y: S.crop.box.y, w: S.crop.box.w, h: S.crop.box.h }, free: cropFree() };
     e.preventDefault();
   });
   document.addEventListener('pointermove', function(e){
     if (!drag || !S.crop || !CROP.cv) return;
-    var W = CROP.cv.width, H = CROP.cv.height, b0 = drag.b, dx = (e.clientX - drag.x) * drag.k, dy = (e.clientY - drag.y) * drag.k, h0 = b0.w / CARD_RATIO, nb;
+    var W = CROP.cv.width, H = CROP.cv.height, b0 = drag.b, dx = (e.clientX - drag.x) * drag.k, dy = (e.clientY - drag.y) * drag.k, h0 = b0.h, nb;
     if (!drag.c){
-      nb = { x: Math.min(Math.max(0, b0.x + dx), W - b0.w), y: Math.min(Math.max(0, b0.y + dy), H - h0), w: b0.w };
+      nb = { x: Math.min(Math.max(0, b0.x + dx), W - b0.w), y: Math.min(Math.max(0, b0.y + dy), H - h0), w: b0.w, h: h0 };
+    } else if (drag.free){
+      var qx = drag.c.indexOf('l') >= 0 ? -1 : 1, qy = drag.c.indexOf('t') >= 0 ? -1 : 1;
+      var ex = qx > 0 ? b0.x : b0.x + b0.w, ey = qy > 0 ? b0.y : b0.y + h0;
+      var nw = Math.max(W * 0.1, Math.min(qx > 0 ? W - ex : ex, b0.w + dx * qx)), nh = Math.max(H * 0.1, Math.min(qy > 0 ? H - ey : ey, h0 + dy * qy));
+      nb = { x: qx > 0 ? ex : ex - nw, y: qy > 0 ? ey : ey - nh, w: nw, h: nh };
     } else {
       var sx = drag.c.indexOf('l') >= 0 ? -1 : 1, sy = drag.c.indexOf('t') >= 0 ? -1 : 1;
       var fx = sx > 0 ? b0.x : b0.x + b0.w, fy = sy > 0 ? b0.y : b0.y + h0;
       var a = dx * sx, bb = dy * sy * CARD_RATIO, w = b0.w + (Math.abs(a) > Math.abs(bb) ? a : bb);
       var maxW = Math.min(sx > 0 ? W - fx : fx, (sy > 0 ? H - fy : fy) * CARD_RATIO);
       w = Math.max(W * 0.12, Math.min(maxW, w));
-      nb = { x: sx > 0 ? fx : fx - w, y: sy > 0 ? fy : fy - w / CARD_RATIO, w: w };
+      nb = { x: sx > 0 ? fx : fx - w, y: sy > 0 ? fy : fy - w / CARD_RATIO, w: w, h: w / CARD_RATIO };
     }
     S.crop.box = nb; var el = $('cropb'); if (el) el.setAttribute('style', cropStyle(nb, W, H));
     e.preventDefault();
@@ -3898,6 +3913,20 @@ $('main').addEventListener('click', function(e){
     if (!S.crop || !CROP.done.length) return; savePhoto(c, 'البطاقة (وش)', canvasJpeg(CROP.done[0])); S.crop = null; CROP.done = []; renderAll();
   } else if (act === 'cropCancel'){ S.crop = null; CROP.done = []; CROP.files = []; CROP.cv = null; renderAll();
   } else if (act === 'photoView'){ S.photoView = btn.dataset.p; S.photoOpen = c.n; renderAll();
+  } else if (act === 'photoRot'){
+    var rv = photosFor(c.n).filter(function(x){ return x.id === btn.dataset.p; })[0]; if (!rv || S.rotBusy) return;
+    S.rotBusy = true;
+    var ri = new Image();
+    ri.onload = function(){
+      var rc = rotCanvas(fitCanvas(ri, 0, 0, ri.width, ri.height, 1600)), nd = canvasJpeg(rc);
+      var nu = { id: uid(), n: +c.n, kind: rv.kind, data: nd, at: rv.at || Date.now(), by: S.user.name, byId: S.user.id };
+      S.photos[c.n] = photosFor(c.n).map(function(x){ return x.id === rv.id ? nu : x; });
+      FB.setDoc('photos/' + nu.id, nu).then(function(){
+        if (isOwner()) return FB.delDoc('photos/' + rv.id);
+      }).catch(fail('مقدرتش أحفظ الصورة بعد اللف.'));
+      S.photoView = nu.id; S.rotBusy = false; renderAll();
+    };
+    ri.src = rv.data;
   } else if (act === 'photoClose'){ S.photoView = null; S.confirm = null; renderAll();
   } else if (act === 'photoDel'){
     if (!isOwner()) return;
@@ -4101,7 +4130,7 @@ $('main').addEventListener('change', function(e){
   if (s === 'photo'){
     var pfs = Array.prototype.slice.call(t.files || []), pc = findC(S.curId); if (!pfs.length || !pc) return;
     var pk = ($('ph-kind') || {}).value || PHOTO_KINDS[0];
-    if (CARD_KINDS.indexOf(pk) >= 0){ cropStart(pc, pk, pfs); t.value = ''; return; }
+    cropStart(pc, pk, pfs); t.value = ''; return;
     toast(pfs.length > 1 ? 'بجهز ' + pfs.length + ' صور...' : 'بجهز الصورة...');
     pfs.forEach(function(pf){ shrinkImage(pf, function(data){
       var doc = { id: uid(), n: +pc.n, kind: pk, data: data, at: Date.now(), by: S.user.name, byId: S.user.id };
