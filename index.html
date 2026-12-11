@@ -1696,8 +1696,10 @@ function empsHtml(){
       h += '<div class="pay-form" style="margin-top:10px"><div class="field" style="margin:0"><label for="ep-kind">النوع</label><select id="ep-kind"><option value="adv">سلفة</option><option value="sal">صرف مرتب</option></select></div>' +
         '<div class="field" style="margin:0"><label for="ep-amt">المبلغ</label><input id="ep-amt" type="number" inputmode="decimal" min="0" value="' + (a.left > 0 ? a.left : '') + '"></div>' +
         '<div class="field" style="margin:0"><label for="ep-src">من</label><select id="ep-src"><option value="drawer">الدرج</option>' + ACCTS.map(function(x){ return '<option value="' + x + '">' + ACCT[x] + '</option>'; }).join('') + '</select></div>' +
-        '<div class="field" style="margin:0"><label for="ep-sal">مرتبه الشهري</label><input id="ep-sal" type="number" inputmode="decimal" min="0" value="' + (e.salary || '') + '"></div></div>' +
-        '<div class="two"><button type="button" class="btn primary block" style="margin:0" data-act="empPay" data-e="' + esc(e.id) + '">تسجيل</button><button type="button" class="btn block ghost" style="margin:0" data-act="empSal" data-e="' + esc(e.id) + '">حفظ المرتب</button></div>';
+        '<div class="field" style="margin:0"><label for="ep-sal">مرتبه الشهري</label><input id="ep-sal" type="number" inputmode="decimal" min="0" value="' + (e.salary || '') + '"></div>' +
+        '<div class="field wide" style="margin:0"><label for="ep-st">حسابه على التطبيق (عشان بيعه وأداؤه يظهروا هنا)</label><select id="ep-st"><option value="">مالوش حساب</option>' +
+        S.staff.map(function(x){ return '<option value="' + esc(x.id) + '"' + (x.id === e.staffId ? ' selected' : '') + '>' + esc(x.name) + ' · ' + esc(x.id) + '</option>'; }).join('') + '</select></div></div>' +
+        '<div class="two"><button type="button" class="btn primary block" style="margin:0" data-act="empPay" data-e="' + esc(e.id) + '">تسجيل</button><button type="button" class="btn block ghost" style="margin:0" data-act="empSal" data-e="' + esc(e.id) + '">حفظ المرتب والحساب</button></div>';
     } else h += '<button type="button" class="btn small" style="margin:10px 0 0" data-act="empOpen" data-e="' + esc(e.id) + '">سلفة / صرف مرتب</button>';
     h += '</div>';
   });
@@ -3617,9 +3619,9 @@ $('main').addEventListener('click', function(e){
   if (act === 'empOpen'){ S.empOpen = btn.dataset.e; renderAll(); return; }
   if (act === 'empSal'){
     if (!isOwner()) return;
-    var sv = round2(parseFloat($('ep-sal').value) || 0);
-    S.set.emps = emps().map(function(x){ if (x.id !== btn.dataset.e) return x; var y = clone(x); y.salary = sv; return y; }); saveSettings();
-    logAct('مرتب موظف', ((emps().filter(function(x){ return x.id === btn.dataset.e; })[0] || {}).name || '') + ': ' + fmt(sv)); renderAll(); toast('اتحفظ المرتب'); return;
+    var sv = round2(parseFloat($('ep-sal').value) || 0), stv = ($('ep-st') || {}).value || '';
+    S.set.emps = emps().map(function(x){ if (x.id !== btn.dataset.e) return x; var y = clone(x); y.salary = sv; y.staffId = stv; return y; }); saveSettings();
+    logAct('مرتب موظف', ((emps().filter(function(x){ return x.id === btn.dataset.e; })[0] || {}).name || '') + ': ' + fmt(sv)); renderAll(); toast('اتحفظ'); return;
   }
   if (act === 'empPay'){
     if (!isOwner()) return;
