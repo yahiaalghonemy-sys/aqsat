@@ -1827,10 +1827,10 @@ function readSplit(method, amount, id){
 }
 function newDraft(c){
   if (c && c.pending){ var nf = edate(today0(), 1); nf.setDate(1); }
-  if (c) return { editId: c.n, name: c.name, phone: c.phone || '', nid: c.nid || '', device: c.device || '', cash: String(c.cash || ''), down: String(c.down || 0),
+  if (c) return { editId: c.n, name: c.name, phone: c.phone || '', nid: c.nid || '', device: c.device || '', cash: String(c.cash || ''), down: String(c.down || 0), downX: c.downX ? String(c.downX) : '', downAcct: c.downAcct || 'voda',
                   total: c.pending ? '' : String(c.total), months: c.pending ? '10' : String(c.months), plan: (c.plan && c.plan.length) ? c.plan.map(function(x){ return x.m + '×' + x.a; }).join(' + ') : '', first: c.first || (c.pending ? iso(nf) : ''), sold: c.sold || '', gname: c.gname || '', gphone: c.gphone || '', email: c.email || '', notes: c.notes || '', cat: c.cat || (c.pending ? 'New' : ''), pending: !!c.pending };
   var n = edate(today0(), 1); n.setDate(1);
-  return { editId: null, name: '', phone: '', nid: '', device: '', cash: '', down: '', total: '', months: '10', plan: '', first: iso(n), sold: iso(today0()), gname: '', gphone: '', email: '', notes: '', cat: 'New' };
+  return { editId: null, name: '', phone: '', nid: '', device: '', cash: '', down: '', downX: '', downAcct: 'voda', total: '', months: '10', plan: '', first: iso(n), sold: iso(today0()), gname: '', gphone: '', email: '', notes: '', cat: 'New' };
 }
 function planStr(pl){ return pl.map(function(x){ return x.m + '×' + fmt(x.a); }).join(' + '); }
 function parsePlan(t){
@@ -2344,12 +2344,18 @@ function formPreview(d){
 function fld(id, label, key, d, extra){
   return '<div class="field"><label for="f-' + id + '">' + label + '</label><input id="f-' + id + '" data-d="' + key + '" ' + (extra || 'type="text"') + ' value="' + esc(d[key]) + '"></div>';
 }
+function downXHtml(d, ro){
+  // part of the down payment that came as a transfer (the rest is cash in the drawer)
+  return '<div class="two"><div class="field"><label for="f-downX">منه تحويل</label><input id="f-downX" data-d="downX" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="' + esc(d.downX || '') + '"' + (ro ? ' readonly' : '') + '></div>' +
+    '<div class="field"><label for="f-downAcct">التحويل على</label><select id="f-downAcct" data-d="downAcct"' + (ro ? ' disabled' : '') + '><option value="voda"' + (d.downAcct !== 'insta' ? ' selected' : '') + '>فودافون كاش</option><option value="insta"' + (d.downAcct === 'insta' ? ' selected' : '') + '>إنستاباي</option></select></div></div>' +
+    '<p class="sub" style="margin:-6px 0 10px">اكتب المقدم كله فوق، وهنا الجزء اللي جه تحويل بس. الباقي بيتحسب نقدي في الدرج.</p>';
+}
 function renderForm(){
   var d = S.draft, tel = 'type="tel" inputmode="tel" dir="ltr" style="text-align:right"', num = 'type="number" inputmode="decimal" min="0" step="any"';
   if (d.quick) return '<div class="card"><p class="sub" style="margin-top:0">للعميل اللي دفع المقدم وحسبته لسه هتتعمل. المقدم بيدخل الدرج النهارده، ولما الحسبة تخلص تكمّل باقي البيانات من ملفه.</p>' +
     fld('name', 'اسم العميل', 'name', d) +
     '<div class="two">' + fld('phone', 'الموبايل', 'phone', d, tel) + fld('device', 'الجهاز (لو معروف)', 'device', d) + '</div>' +
-    '<div class="two">' + fld('down', 'المقدم اللي اتدفع', 'down', d, num) + fld('sold', 'تاريخ الدفع', 'sold', d, 'type="date"') + '</div>' +
+    '<div class="two">' + fld('down', 'المقدم اللي اتدفع', 'down', d, num) + fld('sold', 'تاريخ الدفع', 'sold', d, 'type="date"') + '</div>' + downXHtml(d) +
     '<div class="field"><label for="f-notes">ملاحظات</label><textarea id="f-notes" data-d="notes">' + esc(d.notes) + '</textarea></div></div>' +
     '<div id="credit">' + creditHtml(d) + '</div>' +
     '<p id="formErr" class="err" role="alert" hidden></p>' +
@@ -2363,7 +2369,7 @@ function renderForm(){
     fld('device', 'الجهاز', 'device', d) +
     '<div class="field"><label for="f-cat">التصنيف</label><select id="f-cat" data-d="cat">' + catOpts(d.cat) + '</select></div>' +
     fld('email', 'جيميل العميل (عشان يشوف كشف حسابه)', 'email', d, 'type="email" dir="ltr" style="text-align:right" autocomplete="off"') +
-    '<div class="two">' + fld('cash', 'السعر الكاش', 'cash', d, num) + fld('down', 'المقدم', 'down', d, num + (pc ? ' readonly title="المقدم اتسجل خلاص"' : '')) + '</div>' +
+    '<div class="two">' + fld('cash', 'السعر الكاش', 'cash', d, num) + fld('down', 'المقدم', 'down', d, num + (pc ? ' readonly title="المقدم اتسجل خلاص"' : '')) + '</div>' + downXHtml(d, !!pc) +
     '<div class="two">' + fld('total', 'إجمالي القسط', 'total', d, num) + fld('months', 'عدد الشهور', 'months', d, 'type="number" inputmode="numeric" min="1" max="60" step="1"') + '</div>' +
     fld('plan', 'أقساط مش ثابتة؟ اكتب الخطة (اختياري)', 'plan', d, 'type="text" dir="ltr" style="text-align:right" placeholder="1×2500 + 8×1250"') +
     '<p class="sub" style="margin:-6px 0 12px">لو كتبت خطة بيتحسب الإجمالي وعدد الشهور منها وبيتجاهل الخانتين اللي فوق.</p>' +
@@ -2415,7 +2421,7 @@ function renderDetail(c){
     '<div><span>القسط الجاي</span><b>' + (k.next ? fmtDate(k.next) : '-') + '</b></div>' +
     '<div><span>آخر دفعة</span><b>' + (k.last ? fmtISO(k.last) : '-') + '</b></div>' +
     '<div><span>السعر الكاش</span><b>' + fmt(c.cash) + '</b></div>' +
-    '<div><span>المقدم</span><b>' + fmt(c.down) + '</b></div>' +
+    '<div><span>المقدم</span><b>' + fmt(c.down) + (+c.downX > 0 ? '<small style="display:block;font-weight:400;font-size:.75rem">منه ' + fmt(c.downX) + ' ' + ACCT[c.downAcct || 'voda'] + '</small>' : '') + '</b></div>' +
     (isOwner() && profitRatio(c) !== null ? '<div><span>ربح التقسيط' + ({ linked: ' (من الحسابات القديمة)', est: ' (تقديري)', manual: ' (يدوي)' }[profitInfo(c).kind] || '') + '</span><b>' + fmt(contractPremium(c)) + ' (' + Math.round(profitRatio(c) * 100) + '% من كل قسط)</b></div>' : '') +
     (c.sold ? '<div><span>تاريخ البيع</span><b>' + fmtISO(c.sold) + '</b></div>' : '') +
     (k.extras ? '<div><span>إضافات على الحساب</span><b>' + fmt(k.extras) + '</b></div><div><span>اتدفع من الإضافات</span><b>' + fmt(k.extrasPaid) +
@@ -2561,7 +2567,7 @@ function openingFor(d){
 function boxDay(d){
   var r = { inst: 0, instOther: 0, down: 0, sale: 0, saleOther: 0, exp: 0 };
   S.pays.forEach(function(p){ if (p.date !== d) return; r.inst += cashOf(p); r.instOther += xferOf(p); });
-  S.contracts.forEach(function(c){ if ((c.downDate || c.sold) === d && !c.imp) r.down += +c.down || 0; });
+  S.contracts.forEach(function(c){ if ((c.downDate || c.sold) === d && !c.imp){ r.down += (+c.down || 0) - (+c.downX || 0); r.downOther = (r.downOther || 0) + (+c.downX || 0); } });
   S.cash.forEach(function(x){ if (x.date !== d) return; r.sale += cashOf(x); r.saleOther += xferOf(x); });
   S.exps.forEach(function(x){ if (x.date === d) r.exp += +x.amount || 0; });
   r.toSafe = 0; S.moves.forEach(function(m){ if (m.kind === 'd2s' && m.date === d) r.toSafe += +m.amount || 0; });
@@ -2629,7 +2635,7 @@ function renderBox(){
         '<div class="two" style="align-items:end"><div class="field" style="margin:0"><label for="fx-left">الفكة الصح</label><input id="fx-left" type="number" inputmode="decimal" value="' + esc(r.open) + '"></div>' +
         '<button type="button" class="btn primary block" style="margin:0" data-act="fixOpenSave" data-d="' + esc(r.openFrom) + '">حفظ</button></div></div>'
       : '<button type="button" class="btn small ghost" style="margin:0 0 8px" data-act="fixOpen">عدّل الفكة</button>') : '') +
-    row('+ أقساط نقدي', r.inst) + row('+ مقدمات عقود جديدة', r.down) + row('+ بيع نقدي', r.sale) + row('− مصروفات', r.exp) +
+    row('+ أقساط نقدي', r.inst) + row('+ مقدمات عقود جديدة (نقدي)', r.down) + row('+ بيع نقدي', r.sale) + row('− مصروفات', r.exp) +
     (r.toSafe ? row('− طلع من الدرج (للخزنة / تسييل)', r.toSafe) : '') +
     '<div class="rep-row" style="font-size:1.1rem"><span><b>المفروض في الدرج</b></span><b>' + fmt(r.expected) + '</b></div>';
   if (r.instOther || r.saleOther) h += '<p class="sub" style="margin:8px 0 0">تحويلات (فودافون كاش / إنستاباي) مش في الدرج: ' + fmt(r.instOther + r.saleOther) + ' جنيه</p>';
@@ -3213,6 +3219,7 @@ function acctLedger(a){
   } else {
     S.pays.forEach(function(p){ var x = xferOf(p); if (x && walletOf(p) === a && since(p.date)){ var c = findC(p.n); L.push({ date: p.date, amt: x, label: 'قسط · ' + (c ? c.name : '#' + p.n), by: p.by, xid: p.id }); } });
     S.cash.forEach(function(p){ var x = xferOf(p); if (x && walletOf(p) === a && since(p.date)) L.push({ date: p.date, amt: x, label: 'بيع · ' + (p.item || p.type), by: p.by, xid: p.id }); });
+    S.contracts.forEach(function(c){ var dd = c.downDate || c.sold; if (+c.downX > 0 && !c.imp && (c.downAcct || 'voda') === a && since(dd)) L.push({ date: dd, amt: +c.downX, label: 'مقدم · ' + c.name, by: c.createdBy, xid: 'dn' + c.n }); });
   }
   S.moves.forEach(function(m){
     if (!since(m.date)) return;
@@ -3547,9 +3554,10 @@ function saveFromDraft(){
     if (!qn) return fail('اكتب اسم العميل.');
     if (!(qd > 0)) return fail('اكتب المقدم اللي اتدفع.');
     if (!d.sold) return fail('اختار تاريخ الدفع.');
+    var qx = round2(parseFloat(d.downX) || 0); if (qx < 0 || qx > qd + 0.01) return fail('التحويل أكبر من المقدم.');
     var qno = 1001; S.contracts.forEach(function(x){ if (x.n >= qno) qno = x.n + 1; });
     var qc = { n: qno, perms: [], ext: [], rev: 0, token: newToken(), pending: true, name: qn, phone: (d.phone || '').trim(), nid: '', device: (d.device || '').trim(),
-      cash: 0, down: round2(qd), downDate: d.sold, total: 0, months: 0, first: '', sold: d.sold, gname: '', gphone: '', notes: (d.notes || '').trim(), cat: '' };
+      cash: 0, down: round2(qd), downX: qx, downAcct: qx ? (d.downAcct || 'voda') : '', downDate: d.sold, total: 0, months: 0, first: '', sold: d.sold, gname: '', gphone: '', notes: (d.notes || '').trim(), cat: '' };
     if (S.user) qc.createdBy = S.user.name;
     S.contracts.push(qc); sortContracts(); saveContract(qc);
     S.draft = null; S.justSaved = true; S.fromForm = null; S.filter = 'pend';
@@ -3571,6 +3579,7 @@ function saveFromDraft(){
   if (!(months >= 1)) return fail('اكتب عدد الشهور.');
   if (!d.first) return fail('اختار تاريخ أول قسط.');
   if (!d.sold) return fail('اختار تاريخ البيع.');
+  if ((parseFloat(d.downX) || 0) > (parseFloat(d.down) || 0) + 0.01) return fail('التحويل أكبر من المقدم.');
   var c;
   if (d.editId){ c = findC(d.editId); if (!c) return fail('العقد مش موجود.'); }
   else {
@@ -3579,7 +3588,8 @@ function saveFromDraft(){
   }
   c.name = name; c.phone = d.phone.trim(); c.nid = d.nid.trim(); c.device = d.device.trim();
   var wasPending = !!c.pending;
-  c.cash = parseFloat(d.cash) || 0; if (!wasPending) c.down = parseFloat(d.down) || 0; c.total = total; c.months = months;
+  c.cash = parseFloat(d.cash) || 0;
+  if (!wasPending){ c.down = parseFloat(d.down) || 0; c.downX = Math.min(c.down, round2(parseFloat(d.downX) || 0)); c.downAcct = c.downX ? (d.downAcct || 'voda') : ''; if (!c.downX){ delete c.downX; delete c.downAcct; } } c.total = total; c.months = months;
   if (wasPending){ if (!c.downDate) c.downDate = c.sold; delete c.pending; }  // the down payment was already counted on its day; never count it again
   if (plan) c.plan = plan; else delete c.plan;
   if (!d.editId && S.user) c.createdBy = S.user.name;
