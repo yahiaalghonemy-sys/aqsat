@@ -2381,6 +2381,18 @@ function renderForm(){
     '<p id="formErr" class="err" role="alert" hidden></p>' +
     '<button type="button" class="btn primary block" data-act="saveC">' + (pc ? 'حفظ الحسبة' : d.editId ? 'حفظ التعديلات' : 'إضافة العقد') + '</button>';
 }
+function payEditHtml(c, p){
+  var ty = p.type === DISC ? 'خصم' : p.type === 'تسوية' ? 'تسوية' : 'قسط', m = p.method || 'كاش', k = calc(c);
+  return '<div class="pay-form" style="margin:4px 0 0"><div class="field" style="margin:0"><label for="pe-amt">المبلغ</label><input id="pe-amt" type="number" inputmode="decimal" min="0" step="any" value="' + esc(p.amount) + '"></div>' +
+    '<div class="field" style="margin:0"><label for="pe-date">التاريخ</label><input id="pe-date" type="date" value="' + esc(p.date) + '"></div>' +
+    '<div class="field" style="margin:0"><label for="pe-method">طريقة الدفع</label><select id="pe-method" data-split="pe-xfer-w">' + METHODS.map(function(x){ return '<option value="' + x + '"' + (x === m ? ' selected' : '') + '>' + mName(x) + '</option>'; }).join('') + '</select></div>' +
+    splitField('pe-xfer', 'pe-xfer-w').replace(' hidden>', m === SPLIT ? '>' : ' hidden>').replace('id="pe-xfer" ', 'id="pe-xfer" value="' + esc(p.xfer || '') + '" ').replace('<option value="insta">', '<option value="insta"' + (p.xferTo === 'insta' ? ' selected' : '') + '>') +
+    '<div class="field" style="margin:0"><label for="pe-type">النوع</label><select id="pe-type">' + ['قسط', 'تسوية', 'خصم'].map(function(x){ return '<option' + (x === ty ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></div>' +
+    (k.extras || p.extra ? '<div class="field" style="margin:0"><label for="pe-extra">منها للإضافات</label><input id="pe-extra" type="number" inputmode="decimal" min="0" step="any" value="' + esc(p.extra || 0) + '"></div>' : '') +
+    '<div class="field wide" style="margin:0"><label for="pe-note">ملاحظة</label><input id="pe-note" type="text" value="' + esc(p.note || '') + '"></div></div>' +
+    '<div class="two" style="margin-top:8px"><button type="button" class="btn small primary block" style="margin:0" data-act="paySave" data-p="' + esc(p.id) + '">حفظ التعديل</button>' +
+    '<button type="button" class="btn small block" style="margin:0" data-act="payEditX">إلغاء</button></div>';
+}
 function payRowsHtml(c){
   var list = payList(c).slice().sort(function(a, b){ return a.date < b.date ? 1 : (a.date > b.date ? -1 : 0); });
   if (!list.length) return '<p class="empty" style="margin:0">لسه مفيش دفعات متسجلة.</p>';
@@ -2388,7 +2400,10 @@ function payRowsHtml(c){
   return (pp ? printCardHtml(c, pp) : '') + '<ul class="pay-list">' + list.map(function(p){
     var conf = S.confirm === 'dp:' + p.id;
     var sub = fmtISO(p.date) + (p.by ? ' · استلم: ' + esc(p.by) : '') + (p.method && p.type !== DISC ? ' · ' + esc(mName(p.method)) : '') + (p.type === 'تسوية' ? ' · تسوية' : '') + (p.type === DISC ? ' · <b style="color:var(--warn-ink)">خصم من صاحب المحل (مش فلوس، وبيتخصم من الربح)</b>' : '') + (p.carry ? ' · <b style="color:var(--accent)">ترحيل لحساب تاني (مش فلوس)</b>' : (p.id && autoCarries()[p.id] ? ' · <b style="color:var(--accent)">غالباً ترحيل لحساب مجمع (مش بيتحسب)</b>' : '')) + (p.note ? ' · ' + esc(p.note) : '');
+    if (S.payEdit === p.id && isOwner()) return '<li style="display:block">' + payEditHtml(c, p) + '</li>';
+    if (p.editedBy) sub += ' · <i>اتعدلت (' + esc(p.editedBy) + ')</i>';
     return '<li><div class="pi"><b>' + fmt(p.amount) + ' جنيه</b><small>' + sub + '</small></div>' +
+      (isOwner() && !p.carry ? '<button type="button" class="btn small ghost" data-act="payEdit" data-p="' + esc(p.id) + '">تعديل</button>' : '') +
       (!p.carry ? '<button type="button" class="btn small ghost" data-act="prOpen" data-p="' + esc(p.id) + '">طباعة</button>' : '') +
       (c.phone ? '<a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.phone, receiptText(c, p))) + '">واتساب</a>' : '') +
       (isOwner() && p.type !== 'تسوية' ? '<button type="button" class="btn small ghost" data-act="payDisc" data-p="' + esc(p.id) + '">' + (p.type === DISC ? 'مش خصم' : 'خصم') + '</button>' : '') +
@@ -4007,6 +4022,26 @@ $('main').addEventListener('click', function(e){
     if (!isOwner()) return;
     S.set.bkOff = { x: parseFloat($('bk-x').value) || 0, y: parseFloat($('bk-y').value) || 0 }; saveSettings();
     if (act === 'bkTest') doPrint('book', bookletHtml({}, true)); else toast('اتحفظ');
+  } else if (act === 'payEdit'){ if (!isOwner()) return; S.payEdit = btn.dataset.p; S.confirm = null; renderAll();
+  } else if (act === 'payEditX'){ S.payEdit = null; renderAll();
+  } else if (act === 'paySave'){
+    if (!isOwner()) return;
+    var ep = S.pays.filter(function(x){ return x.id === btn.dataset.p; })[0]; if (!ep) return;
+    var na = parseFloat($('pe-amt').value), nd = $('pe-date').value, nt = $('pe-type').value, nm = $('pe-method').value;
+    if (!(na > 0)){ toast('اكتب المبلغ'); return; }
+    if (!nd){ toast('اختار التاريخ'); return; }
+    if (nd > iso(today0())){ toast('التاريخ لسه مجاش'); return; }
+    var ek = calc(c);
+    if (nt !== 'تسوية' && na > ek.rem + (+ep.amount || 0) + 0.5){ toast('المبلغ أكبر من الباقي (' + fmt(round2(ek.rem + (+ep.amount || 0))) + ')'); return; }
+    var esp = nt === 'خصم' ? { ok: true, xfer: 0 } : readSplit(nm, na, 'pe-xfer'); if (!esp.ok) return;
+    var before = payDesc(ep) + (ep.method ? ' · ' + mName(ep.method) : '');
+    ep.amount = round2(na); ep.date = nd; ep.type = nt === 'تسوية' || nt === 'خصم' ? (nt === 'خصم' ? DISC : nt) : '';
+    ep.method = nt === 'خصم' ? '' : nm; delete ep.xfer; delete ep.xferTo;
+    if (esp.xfer && nt !== 'خصم'){ ep.xfer = esp.xfer; ep.xferTo = esp.xferTo; }
+    if ($('pe-extra')) ep.extra = parseFloat($('pe-extra').value) || 0;
+    ep.note = $('pe-note').value.trim(); ep.editedBy = S.user.name; ep.editedAt = Date.now();
+    logAct('تعديل دفعة', before + ' ← ' + payDesc(ep) + (ep.method ? ' · ' + mName(ep.method) : ''), ep.n);
+    rebuildPayMap(); savePay(ep); S.payEdit = null; renderAll(); toast('اتعدلت الدفعة');
   } else if (act === 'payDisc'){
     if (!isOwner()) return;
     var dp = payList(c).filter(function(x){ return x.id === btn.dataset.p; })[0]; if (!dp) return;
