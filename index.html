@@ -3071,6 +3071,61 @@ function zakatStatus(z, upTo){
   S.moves.forEach(function(x){ if (x.kind === 'zak' && x.date >= z.date && x.date < end && (!upTo || x.date <= upTo)) paid += +x.amount || 0; });
   return { paid: round2(paid), left: round2(Math.max(0, z.amount - paid)), over: round2(Math.max(0, paid - z.amount)) };
 }
+/* ---------- partners' capital and profit split ---------- */
+// capital is set at the start of a period; the managing partner takes his part first (a % of the profit or a monthly amount),
+// the rest is split by capital; what a partner withdrew during the period is an advance on his share
+function capSetFor(from){
+  var L = (S.set.capPeriods || []).filter(function(x){ return x.from <= from; }).sort(function(a, b){ return a.from < b.from ? 1 : -1; });
+  return L[0] || null;
+}
+function splitProfit(from, to, net){
+  var pl = partners(), cs = capSetFor(from);
+  if (!pl.length || !cs) return null;
+  var caps = {}, tot = 0; pl.forEach(function(x){ caps[x.id] = +(cs.caps || {})[x.id] || 0; tot += caps[x.id]; });
+  if (!(tot > 0)) return null;
+  var mg = cs.mgr || {}, months = Math.max(1, monthsFull(pd(from), new Date(pd(to).getTime() + 86400000)));
+  var mAmt = 0;
+  if (mg.pid && caps[mg.pid] !== undefined){
+    if (mg.mode === 'month') mAmt = (+mg.val || 0) * months;
+    else if (net > 0) mAmt = net * (+mg.val || 0) / 100;
+  }
+  mAmt = round2(mAmt);
+  var rest = round2(net - mAmt), R = [];
+  pl.forEach(function(x){
+    var ratio = caps[x.id] / tot, byCap = round2(rest * ratio), mine = x.id === mg.pid ? mAmt : 0, took = 0, back = 0;
+    S.moves.forEach(function(m){ if (m.pid === x.id && m.date >= from && m.date <= to){ if (m.kind === 'pw') took += +m.amount || 0; else if (m.kind === 'pd') back += +m.amount || 0; } });
+    var drew = round2(took - back), share = round2(byCap + mine);
+    R.push({ p: x, cap: caps[x.id], ratio: ratio, byCap: byCap, mgr: mine, share: share, drew: drew, due: round2(share - drew) });
+  });
+  return { cs: cs, tot: tot, mAmt: mAmt, rest: rest, months: months, rows: R };
+}
+function shareHtml(from, to, net){
+  var pl = partners(), cs = capSetFor(from), own = isOwner();
+  var h = '<div class="card"><h2>توزيع الربح على الشركاء</h2>';
+  if (!pl.length) return h + '<p class="sub" style="margin:0">ضيف الشركاء الأول من الخزنة ← الشركاء.</p></div>';
+  var sp = splitProfit(from, to, net);
+  if (sp){
+    h += '<p class="sub" style="margin-top:0">الربح بعد المصاريف ' + fmt(Math.round(net)) + (sp.mAmt ? ' · نصيب الإدارة ' + fmt(sp.mAmt) + ' · الباقي ' + fmt(sp.rest) + ' بيتقسم على رأس المال' : ' بيتقسم على رأس المال') + '</p>';
+    sp.rows.forEach(function(r){
+      h += '<div class="just" style="display:block;margin-bottom:8px"><div class="rep-row"><span><b>' + esc(r.p.name) + '</b> · رأس المال ' + fmt(r.cap) + ' (' + (Math.round(r.ratio * 1000) / 10) + '%)</span></div>' +
+        row('نصيبه حسب رأس المال', r.byCap) + (r.mgr ? row('نصيب الإدارة', r.mgr) : '') +
+        '<div class="rep-row"><span><b>إجمالي نصيبه</b></span><b>' + fmt(r.share) + '</b></div>' + row('سحب خلال الفترة (سلفة من الربح)', r.drew) +
+        '<div class="rep-row" style="font-size:1.05rem"><span><b>' + (r.due >= 0 ? 'باقي له' : 'سحب زيادة عن نصيبه') + '</b></span><b style="color:' + (r.due >= 0 ? 'var(--good)' : 'var(--bad)') + '">' + fmt(Math.abs(r.due)) + '</b></div></div>';
+    });
+    h += '<p class="sub" style="margin:0">ده على أساس الربح المحسوب لحد النهارده. لو الفترة لسه مخلصتش، الأرقام هتتغير. والسحب محسوب من حركات «سحب شريك» و«رجّع / حط» في الفترة دي بس.</p>';
+  } else if (!cs) h += '<p class="sub" style="margin-top:0">اكتب رأس مال كل شريك في بداية الفترة دي، وطريقة نصيب الإدارة.</p>';
+  if (!own) return h + '</div>';
+  var cur = cs || { caps: {}, mgr: {} };
+  h += '<details' + (cs ? '' : ' open') + ' style="margin-top:10px"><summary>رأس المال ونصيب الإدارة' + (cs ? ' (من ' + fmtISO(cs.from) + ')' : '') + '</summary>' +
+    '<div class="field" style="margin:8px 0"><label for="cap-from">من بداية الفترة</label><input id="cap-from" type="date" value="' + esc(cs && cs.from === from ? cs.from : from) + '"></div>' +
+    pl.map(function(x){ return '<div class="field" style="margin:0 0 8px"><label for="cap-' + esc(x.id) + '">رأس مال ' + esc(x.name) + '</label><input id="cap-' + esc(x.id) + '" class="cap-in" data-p="' + esc(x.id) + '" type="number" inputmode="decimal" min="0" value="' + ((cur.caps || {})[x.id] || '') + '"></div>'; }).join('') +
+    '<div class="field" style="margin:0 0 8px"><label for="mg-p">الشريك اللي بيدير</label><select id="mg-p"><option value="">مفيش نصيب إدارة</option>' + pl.map(function(x){ return '<option value="' + esc(x.id) + '"' + ((cur.mgr || {}).pid === x.id ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select></div>' +
+    '<div class="two"><div class="field" style="margin:0"><label for="mg-mode">نصيب الإدارة</label><select id="mg-mode"><option value="pct"' + ((cur.mgr || {}).mode !== 'month' ? ' selected' : '') + '>نسبة % من الربح</option><option value="month"' + ((cur.mgr || {}).mode === 'month' ? ' selected' : '') + '>مبلغ ثابت في الشهر</option></select></div>' +
+    '<div class="field" style="margin:0"><label for="mg-val">القيمة</label><input id="mg-val" type="number" inputmode="decimal" min="0" value="' + ((cur.mgr || {}).val || '') + '"></div></div>' +
+    '<button type="button" class="btn small primary block" style="margin:10px 0 0" data-act="capSave">حفظ</button>' +
+    '<p class="sub" style="margin:8px 0 0">رأس المال بيتكتب مرة في بداية كل فترة. لو اتغير، اكتبه بتاريخ الفترة الجديدة، والفترات القديمة بتفضل بأرقامها.</p></details>';
+  return h + '</div>';
+}
 function profitHtml(rows){
   var per = profitPeriod(), from = per[0], to = per[1];
   var presets = [['half', 'النص ده'], ['prev', 'النص اللي فات'], ['year', 'السنة دي'], ['custom', 'فترة تانية']];
@@ -3114,6 +3169,7 @@ function profitHtml(rows){
     row('− المصاريف اليومية', Math.round(exp)) +
     '<div class="rep-row" style="font-size:1.05rem"><span><b>صافي بعد المصاريف</b></span><b>' + fmt(Math.round(netExp)) + '</b></div>' +
     (Object.keys(expBy).length ? '<details style="margin-top:8px"><summary>المصاريف حسب البند</summary>' + Object.keys(expBy).map(function(k2){ return row(esc(k2), expBy[k2]); }).join('') + '</details>' : '') + '</div>';
+  h += shareHtml(from, to, netExp);
   // zakat years
   h += '<div class="card"><h2>الزكاة</h2><p class="sub" style="margin-top:0">مبلغ زكاة السنة بيتكتب مرة، وكل اللي بيطلع منه يتسجل مصروف من الدرج بند «زكاة» أو حركة «زكاة» من الخزنة. في الجرد بيتخصم مبلغ السنة كله (اللي اتصرف + الباقي) من ربح الفترة اللي اتحدد فيها. زكاة الأمانات (فلوس الناس) منفصلة في تبويب الخزنة ومش بتدخل هنا.</p>';
   var tOwe = 0; trustAccounts().forEach(function(r){ tOwe += Math.max(0, r.left); });
@@ -4002,6 +4058,15 @@ $('main').addEventListener('click', function(e){
     if (act === 'collDone') collPush(cc, { t: btn.dataset.t });
     else { var pdv = $('cp-d').value; if (!pdv){ toast('اختار يوم السداد'); return; } collPush(cc, { t: 'promise', until: pdv, note: $('cp-n').value.trim() }); S.collProm = null; }
     renderAll(); toast('اتسجلت'); return;
+  }
+  if (act === 'capSave'){
+    if (!isOwner()) return;
+    var cf = $('cap-from').value; if (!cf){ toast('اختار بداية الفترة'); return; }
+    var caps = {}; [].forEach.call(document.querySelectorAll('.cap-in'), function(i){ caps[i.dataset.p] = round2(parseFloat(i.value) || 0); });
+    var ent = { from: cf, caps: caps, mgr: { pid: $('mg-p').value, mode: $('mg-mode').value, val: parseFloat($('mg-val').value) || 0 } };
+    S.set.capPeriods = (S.set.capPeriods || []).filter(function(x){ return x.from !== cf; }).concat([ent]);
+    saveSettings(); logAct('رأس مال الشركاء', 'من ' + cf + ': ' + partners().map(function(x){ return x.name + ' ' + fmt(caps[x.id] || 0); }).join('، '));
+    renderAll(); toast('اتحفظ'); return;
   }
   if (act === 'collProm'){ S.collProm = String(btn.dataset.id); renderAll(); return; }
   if (act === 'collPromX'){ S.collProm = null; renderAll(); return; }
