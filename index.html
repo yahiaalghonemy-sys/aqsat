@@ -2851,6 +2851,7 @@ function diffLogHtml(){
     row('إجمالي الزيادة', round2(plus)) + row('إجمالي العجز', round2(minus)) + '<ul class="pay-list">' + rows + '</ul></details></div>';
 }
 function row(label, v){ return '<div class="rep-row"><span>' + label + '</span><b>' + (typeof v === 'string' ? esc(v) : fmt(v)) + '</b></div>'; }
+function confirmed(key){ if (S.confirm === key){ S.confirm = null; return true; } S.confirm = key; return false; }
 function delBtn(act, id){
   var on = S.confirm === act + ':' + id;
   return '<button type="button" class="' + (on ? 'btn small danger' : 'x') + '" data-act="' + act + '" data-p="' + esc(id) + '" aria-label="مسح">' + (on ? 'تأكيد المسح' : '×') + '</button>';
@@ -3126,6 +3127,89 @@ function shareHtml(from, to, net){
     '<p class="sub" style="margin:8px 0 0">رأس المال بيتكتب مرة في بداية كل فترة. لو اتغير، اكتبه بتاريخ الفترة الجديدة، والفترات القديمة بتفضل بأرقامها.</p></details>';
   return h + '</div>';
 }
+/* ---------- stock-take the owner's way: what the shop is worth on a day; profit = change in worth + partners' withdrawals − new capital ---------- */
+var BS_DEF = { New: 70, Unstable: 60, 'Bad Debit': 20 };
+function bsRate(cat){ var R = S.set.catRates || {}; var v = R[cat || '']; if (v === undefined || v === '') v = BS_DEF[cat || '']; return v === undefined ? null : +v; }
+function bsLive(inv, drawer){
+  var by = {}, recv = 0, missing = [];
+  S.contracts.forEach(function(c){
+    var k = calc(c); if (c.pending || c.cat === ARCH || DONE[k.status] || k.status === 'أرشيف') return;
+    var out = round2(Math.max(0, k.rem) + Math.max(0, k.extras - k.extrasPaid)); if (!(out > 0)) return;
+    var key = c.cat || ''; if (!by[key]) by[key] = { cat: key, out: 0, n: 0 };
+    by[key].out += out; by[key].n++;
+  });
+  Object.keys(by).forEach(function(key){
+    var b = by[key], r = bsRate(key); b.out = round2(b.out);
+    if (r === null){ missing.push(catName(key)); r = 100; }
+    b.rate = r; b.val = round2(b.out * r / 100); recv += b.val;
+  });
+  var owe = 0; S.sups.forEach(function(x){ owe += Math.max(0, supAccount(x.id).owe); });
+  var cash = { safe: acctBal('safe'), voda: acctBal('voda'), insta: acctBal('insta'), drawer: round2(drawer || 0) };
+  var total = round2(cash.safe + cash.voda + cash.insta + cash.drawer + (inv || 0) + recv - owe);
+  return { cash: cash, inv: round2(inv || 0), cats: Object.keys(by).map(function(k){ return by[k]; }).sort(function(a, b){ return b.val - a.val; }), recv: round2(recv), owe: round2(owe), total: total, missing: missing };
+}
+function bsBetween(from, to){
+  // partners' net withdrawals and new capital between two stock-takes (after «from», up to «to»)
+  var drew = 0, capIn = 0;
+  S.moves.forEach(function(m){
+    if (!(m.date > from && m.date <= to)) return;
+    if (m.kind === 'pw') drew += +m.amount || 0; else if (m.kind === 'pd') drew -= +m.amount || 0;
+    else if (m.kind === 'cap') capIn += +m.amount || 0;
+  });
+  return { drew: round2(drew), capIn: round2(capIn) };
+}
+function bsHtml(){
+  var own = isOwner(), snaps = (S.set.bsSnaps || []).slice().sort(function(a, b){ return a.date < b.date ? -1 : 1; });
+  var today = iso(today0()), inv = S.bsInv !== undefined ? S.bsInv : '', dr = S.bsDrawer !== undefined ? S.bsDrawer : boxDay(today).expected;
+  var L = bsLive(parseFloat(inv) || 0, parseFloat(dr) || 0);
+  var h = '<p class="sub">ده جرد بطريقة صاحب المحل: قيمة المحل كله في يوم، والفلوس اللي على العملاء محسوبة بنسبة كل فئة. الربح بين جردين = الفرق في القيمة + مسحوبات الشركاء − أي رأس مال جديد دخل.</p>';
+  // rates
+  var cats = CATS.filter(function(k){ return k !== ARCH; }).concat(['']);
+  h += '<div class="card"><details' + (L.missing.length ? ' open' : '') + '><summary><h2 style="display:inline">نسبة كل فئة</h2></summary>' +
+    (L.missing.length ? '<p class="note">لسه متحددش نسبة لـ: ' + esc(L.missing.join('، ')) + '. محسوبين 100% لحد ما تكتب نسبتهم.</p>' : '') +
+    '<div class="pay-form" style="margin-top:8px">' + cats.map(function(k){ var r = bsRate(k); return '<div class="field" style="margin:0"><label for="rt-' + esc(k || 'none') + '">' + esc(catName(k)) + ' %</label><input id="rt-' + esc(k || 'none') + '" class="rt-in" data-c="' + esc(k) + '" type="number" inputmode="decimal" min="0" max="100" value="' + (r === null ? '' : r) + '"' + (own ? '' : ' disabled') + '></div>'; }).join('') + '</div>' +
+    (own ? '<button type="button" class="btn small primary block" style="margin:10px 0 0" data-act="rtSave">حفظ النسب</button>' : '') + '</details></div>';
+  // live stock-take
+  h += '<div class="card"><h2>جرد النهارده</h2>' +
+    '<div class="two"><div class="field" style="margin:0"><label for="bs-inv">البضاعة بسعر الشرا</label><input id="bs-inv" data-s="bsInv" type="number" inputmode="decimal" min="0" value="' + esc(inv) + '" placeholder="من جرد البضاعة"></div>' +
+    '<div class="field" style="margin:0"><label for="bs-dr">نقدي في الدرج</label><input id="bs-dr" data-s="bsDrawer" type="number" inputmode="decimal" min="0" value="' + esc(dr) + '"></div></div>' +
+    '<div id="bs-live">' + bsLiveHtml(L) + '</div>' +
+    (own ? '<button type="button" class="btn primary block" style="margin:12px 0 0" data-act="bsSave">احفظ الجرد بتاريخ النهارده</button>' : '') + '</div>';
+  // history + profit
+  h += '<div class="card"><h2>الجرود المحفوظة</h2>';
+  if (!snaps.length) h += '<p class="sub" style="margin-top:0">لسه مفيش جرد محفوظ. لو عندك قيمة آخر جرد عمله صاحب المحل (يوم 1/7 مثلًا)، اكتبها هنا عشان تبقى نقطة البداية.</p>';
+  else h += '<ul class="pay-list">' + snaps.slice().reverse().map(function(x){
+    return '<li><div class="pi"><b>' + fmt(x.total) + ' جنيه</b><small>' + fmtISO(x.date) + (x.manual ? ' · مكتوب بالإيد' : ' · بضاعة ' + fmt(x.inv) + ' · عملاء ' + fmt(x.recv)) + (x.by ? ' · ' + esc(x.by) : '') + '</small></div>' + (own ? delBtn('bsDel', x.id) : '') + '</li>';
+  }).join('') + '</ul>';
+  if (own) h += '<details style="margin-top:8px"><summary>إضافة جرد قديم بالقيمة</summary><div class="two" style="margin-top:8px;align-items:end"><div class="field" style="margin:0"><label for="bm-d">التاريخ</label><input id="bm-d" type="date"></div>' +
+    '<div class="field" style="margin:0"><label for="bm-v">قيمة المحل كله يومها</label><input id="bm-v" type="number" inputmode="decimal" min="0"></div></div><button type="button" class="btn small block" style="margin:8px 0 0" data-act="bsManual">حفظ</button></details>';
+  h += '</div>';
+  if (snaps.length){
+    var a = snaps.filter(function(x){ return x.date < today; }).pop() || snaps[0], useLive = a.date < today || snaps.length === 1;
+    var endTotal = L.total, endDate = today;
+    if (a.date >= today && snaps.length > 1){ a = snaps[snaps.length - 2]; endTotal = snaps[snaps.length - 1].total; endDate = snaps[snaps.length - 1].date; }
+    var bt = bsBetween(a.date, endDate), prof = round2(endTotal - a.total + bt.drew - bt.capIn);
+    h += '<div class="card"><h2>الربح من آخر جرد</h2>' + row('قيمة المحل يوم ' + fmtISO(endDate) + (endDate === today ? ' (النهارده)' : ''), endTotal) + row('ناقص قيمته يوم ' + fmtISO(a.date), -a.total) +
+      row('زائد اللي سحبه الشركاء بينهم', bt.drew) + (bt.capIn ? row('ناقص رأس مال جديد دخل', -bt.capIn) : '') +
+      '<div class="rep-row" style="font-size:1.1rem"><span><b>الربح</b></span><b style="color:' + (prof >= 0 ? 'var(--good)' : 'var(--bad)') + '">' + fmt(prof) + '</b></div>';
+    var sp = splitProfit(a.date, endDate, prof);
+    if (sp) h += '<details style="margin-top:8px" open><summary>نصيب كل شريك</summary>' + sp.rows.map(function(r){
+      return '<div class="rep-row"><span>' + esc(r.p.name) + ' (' + (Math.round(r.ratio * 1000) / 10) + '%)</span><b>' + fmt(r.share) + '</b></div>' + row('سحب بين الجردين', r.drew) +
+        '<div class="rep-row"><span>' + (r.due >= 0 ? 'باقي له' : 'سحب زيادة') + '</span><b style="color:' + (r.due >= 0 ? 'var(--good)' : 'var(--bad)') + '">' + fmt(Math.abs(r.due)) + '</b></div>';
+    }).join('<hr style="border:0;border-top:1px solid var(--line);margin:6px 0">') + '</details>';
+    else h += '<p class="sub">اكتب رأس مال كل شريك في «الجرد والأرباح» عشان يتقسم.</p>';
+    h += '<p class="sub" style="margin:8px 0 0">الرقم ده بيتغير كل يوم لحد ما تحفظ جرد آخر الفترة. وعشان يبقى صح، لازم البضاعة تبقى مكتوبة في الجردين.</p></div>';
+  }
+  return h;
+}
+function bsLiveHtml(L){
+  var h = row('الخزنة (نقدي)', L.cash.safe) + row('فودافون كاش', L.cash.voda) + row('إنستاباي', L.cash.insta) + row('الدرج', L.cash.drawer) + row('البضاعة', L.inv);
+  h += '<details style="margin:6px 0"><summary>الفلوس اللي على العملاء: ' + fmt(L.recv) + '</summary>' + L.cats.map(function(b){
+    return '<div class="rep-row"><span>' + esc(catName(b.cat)) + ' · ' + b.n + ' عميل · ' + fmt(b.out) + ' × ' + b.rate + '%</span><b>' + fmt(b.val) + '</b></div>';
+  }).join('') + '</details>';
+  if (L.owe) h += row('ناقص اللي على المحل للتجار', -L.owe);
+  return h + '<div class="rep-row" style="font-size:1.1rem"><span><b>قيمة المحل كله</b></span><b>' + fmt(L.total) + '</b></div>';
+}
 function profitHtml(rows){
   var per = profitPeriod(), from = per[0], to = per[1];
   var presets = [['half', 'النص ده'], ['prev', 'النص اللي فات'], ['year', 'السنة دي'], ['custom', 'فترة تانية']];
@@ -3265,12 +3349,13 @@ function renderRep(){
     return { c: c, k: k };
   });
   var tab = S.repTab || 'dash';
-  var tl = [['dash', 'لوحة التحكم'], ['profit', 'الجرد والأرباح'], ['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['coll', 'خطوات التحصيل'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء'], ['log', 'سجل التعديلات'], ['bk', 'نسخة احتياطية']];
+  var tl = [['dash', 'لوحة التحكم'], ['profit', 'الجرد والأرباح'], ['bs', 'جرد بالميزانية'], ['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['coll', 'خطوات التحصيل'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء'], ['log', 'سجل التعديلات'], ['bk', 'نسخة احتياطية']];
   h += '<div class="filters">' + tl.map(function(t){ return '<button type="button" data-act="repTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
 
   if (tab === 'log'){ if (S.logSub) S.logSub(); return h + (S.logErr ? '<p class="note">السجل محتاج تحديث قواعد Firebase.</p>' : '') + logHtml(); }
   if (tab === 'bk'){ return h + backupHtml(); }
   if (tab === 'coll') return h + collHtml(rows);
+  if (tab === 'bs') return h + bsHtml();
   if (tab === 'dash' && backupDue()) h += '<p class="note">بقالك أسبوع من غير نسخة احتياطية. <button type="button" class="btn small" style="margin:0 6px" data-act="repTab" data-f="bk">اعمل نسخة</button></p>';
   if (tab === 'dash') h += dashHtml(rows);
   if (tab === 'profit') h += profitHtml(rows);
@@ -4059,6 +4144,31 @@ $('main').addEventListener('click', function(e){
     else { var pdv = $('cp-d').value; if (!pdv){ toast('اختار يوم السداد'); return; } collPush(cc, { t: 'promise', until: pdv, note: $('cp-n').value.trim() }); S.collProm = null; }
     renderAll(); toast('اتسجلت'); return;
   }
+  if (act === 'rtSave'){
+    if (!isOwner()) return;
+    var R = {}; [].forEach.call(document.querySelectorAll('.rt-in'), function(i){ if (i.value !== '') R[i.dataset.c] = Math.max(0, Math.min(100, parseFloat(i.value) || 0)); });
+    S.set.catRates = R; saveSettings(); logAct('نسب الجرد', Object.keys(R).map(function(k){ return catName(k) + ' ' + R[k] + '%'; }).join('، ')); renderAll(); toast('اتحفظت النسب'); return;
+  }
+  if (act === 'bsSave' || act === 'bsManual'){
+    if (!isOwner()) return;
+    var snap;
+    if (act === 'bsSave'){
+      var Lv = bsLive(parseFloat($('bs-inv').value) || 0, parseFloat($('bs-dr').value) || 0);
+      if (!$('bs-inv').value && !confirmed('bsNoInv')){ toast('مكتبتش قيمة البضاعة. دوس تاني لو عايز تحفظ من غيرها'); return; }
+      snap = { id: uid(), date: iso(today0()), total: Lv.total, inv: Lv.inv, recv: Lv.recv, owe: Lv.owe, cash: Lv.cash, cats: Lv.cats, by: S.user.name };
+    } else {
+      var md = $('bm-d').value, mv = parseFloat($('bm-v').value);
+      if (!md || !(mv > 0)){ toast('اكتب التاريخ والقيمة'); return; }
+      snap = { id: uid(), date: md, total: round2(mv), manual: true, by: S.user.name };
+    }
+    S.set.bsSnaps = (S.set.bsSnaps || []).filter(function(x){ return x.date !== snap.date; }).concat([snap]);
+    saveSettings(); logAct('جرد بالميزانية', fmtISO(snap.date) + ': ' + fmt(snap.total)); renderAll(); toast('اتحفظ الجرد'); return;
+  }
+  if (act === 'bsDel'){
+    if (!isOwner()) return;
+    if (!confirmed('bsDel:' + btn.dataset.p)){ renderAll(); return; }
+    S.set.bsSnaps = (S.set.bsSnaps || []).filter(function(x){ return x.id !== btn.dataset.p; }); saveSettings(); renderAll(); return;
+  }
   if (act === 'capSave'){
     if (!isOwner()) return;
     var cf = $('cap-from').value; if (!cf){ toast('اختار بداية الفترة'); return; }
@@ -4453,6 +4563,9 @@ $('main').addEventListener('change', function(e){
       doc.actual = ao;
     }
     S.xchecks[xd] = doc; FB.setDoc('xferChecks/' + xd, doc).catch(fail('مقدرتش أحفظ المراجعة.')); renderAll();
+  }
+  else if (s === 'bsInv' || s === 'bsDrawer'){
+    S[s] = t.value; var bl = $('bs-live'); if (bl) bl.innerHTML = bsLiveHtml(bsLive(parseFloat(S.bsInv) || 0, parseFloat(S.bsDrawer !== undefined ? S.bsDrawer : boxDay(iso(today0())).expected) || 0));
   }
   else if (s === 'prFrom' || s === 'prTo'){ if (t.value){ S[s] = t.value; renderAll(); } }
   else if (s === 'bday'){ if (t.value){ S.bday = t.value; S.confirm = null; renderAll(); } }
