@@ -392,6 +392,10 @@ a{color:var(--accent)}
 .ph-kind-row{display:flex;align-items:center;gap:10px;color:#fff}
 .ph-kind-row label{white-space:nowrap;font-size:.9rem}
 .ph-kind-row select{flex:1;min-height:44px}
+.coll-row{display:block!important}
+.coll-row .pi small{display:block}
+.coll-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.coll-btns .btn{margin:0}
 .crop{background:#0b1220;gap:10px;justify-content:flex-start;padding-top:calc(14px + env(safe-area-inset-top));overflow-y:auto}
 .crop-msg{color:#fff;margin:0;text-align:center;font-size:.95rem;line-height:1.6}
 .crop-area{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
@@ -1908,6 +1912,102 @@ function photosHtml(c){
     (isOwner() ? '<button type="button" class="btn block' + (S.confirm === 'ph:' + v.id ? ' danger' : ' ghost crop-ghost') + '" style="margin:0" data-act="photoDel" data-p="' + esc(v.id) + '">' + (S.confirm === 'ph:' + v.id ? 'تأكيد المسح' : 'مسح الصورة') + '</button>' : '') + '</div></div>';
   return h;
 }
+/* ---------- collection steps: what should happen next to each late customer, and what was already done ---------- */
+var COLL = [
+  { t: 'remind', name: 'تذكير', from: 1, hint: 'رسالة أو مكالمة للعميل' },
+  { t: 'guar', name: 'مكالمة الضامن', from: 2, hint: 'بلّغ الضامن إن العميل متوقف' },
+  { t: 'notice', name: 'إنذار على يد محضر', from: 3, hint: 'عن طريق المحامي' },
+  { t: 'order', name: 'أمر أداء / محامي', from: 3, after: 'notice', wait: 15, hint: 'بعد الإنذار بـ 15 يوم من غير سداد' }
+];
+var COLL_NAME = { remind: 'تذكير', guar: 'مكالمة الضامن', notice: 'إنذار على يد محضر', order: 'أمر أداء / محامي', promise: 'وعد بالسداد', note: 'ملاحظة' };
+function collState(c, k){
+  // the current episode starts at the oldest unpaid due date; steps done before it belong to an old episode
+  k = k || calc(c);
+  if (!(k.days > 0) || ['متأخر شهر', 'متعثر'].indexOf(k.status) < 0) return null;
+  var start = iso(new Date(today0().getTime() - k.days * 86400000)), todayS = iso(today0());
+  var acts = (c.coll || []).filter(function(a){ return a.d >= start; });
+  var done = {}; acts.forEach(function(a){ if (!done[a.t] || a.d > done[a.t]) done[a.t] = a.d; });
+  var lm = Math.max(1, k.lm || 1), need = null, waitUntil = null;
+  for (var i = 0; i < COLL.length; i++){
+    var st = COLL[i];
+    if (done[st.t]) continue;
+    if (lm < st.from) break;
+    if (st.after){
+      if (!done[st.after]) break;
+      var ready = iso(new Date(pd(done[st.after]).getTime() + st.wait * 86400000));
+      if (ready > todayS){ waitUntil = ready; break; }
+    }
+    need = st; break;
+  }
+  var prom = acts.filter(function(a){ return a.t === 'promise' && a.until >= todayS; }).sort(function(a, b){ return a.until < b.until ? 1 : -1; })[0];
+  var last = acts.filter(function(a){ return a.t !== 'note'; }).sort(function(a, b){ return a.d < b.d ? 1 : -1; })[0];
+  return { need: need, prom: prom, last: last, lm: lm, start: start, waitUntil: waitUntil, acts: acts };
+}
+function collMsg(c, k){
+  return 'السلام عليكم أستاذ ' + c.name + '،\nبنفكّر حضرتك إن عليك أقساط متأخرة بمبلغ ' + fmt(k.late) + ' جنيه في ' + (S.set.shop || 'المحل') +
+    ' (عقد رقم ' + c.n + ').\nياريت تتواصل معانا أو تسدد في أقرب وقت.\nشكرًا لحضرتك.';
+}
+function collRowHtml(c, k, cs){
+  var h = '<li class="coll-row"><div class="pi"><b data-act="open" data-id="' + c.n + '" role="button" tabindex="0" style="cursor:pointer">' + esc(c.name) + ' <small>#' + c.n + '</small></b>' +
+    '<small>متأخر ' + fmt(k.late) + ' جنيه · بقاله ' + cs.lm + ' شهر' + (c.cat ? ' · ' + esc(c.cat) : '') + '</small>' +
+    (cs.last ? '<small>آخر خطوة: ' + esc(COLL_NAME[cs.last.t] || cs.last.t) + ' · ' + fmtISO(cs.last.d) + (cs.last.by ? ' · ' + esc(cs.last.by) : '') + '</small>' : '<small>لسه محدش كلّمه</small>') +
+    (cs.prom ? '<small style="color:var(--good)">وعد يسدد يوم ' + fmtISO(cs.prom.until) + (cs.prom.note ? ' · ' + esc(cs.prom.note) : '') + '</small>' : '') +
+    (cs.waitUntil ? '<small>أمر الأداء يبقى متاح من ' + fmtISO(cs.waitUntil) + '</small>' : '') + '</div><div class="coll-btns">';
+  if (c.phone) h += '<a class="btn small" href="tel:' + esc(c.phone) + '">اتصال</a><a class="btn small" target="_blank" rel="noopener" href="' + waLink(c.phone, collMsg(c, k)) + '">واتساب</a>';
+  if (c.gphone && cs.need && cs.need.t !== 'remind') h += '<a class="btn small" href="tel:' + esc(c.gphone) + '">الضامن' + (c.gname ? ' (' + esc(c.gname) + ')' : '') + '</a>';
+  if (isOwner()){
+    if (cs.need) h += '<button type="button" class="btn small primary" data-act="collDone" data-id="' + c.n + '" data-t="' + cs.need.t + '">اتعمل: ' + esc(cs.need.name) + '</button>';
+    h += '<button type="button" class="btn small ghost" data-act="collProm" data-id="' + c.n + '">وعد بالسداد</button>';
+  }
+  h += '</div>';
+  if (S.collProm === String(c.n)) h += '<div class="two" style="margin-top:8px;align-items:end"><div class="field" style="margin:0"><label for="cp-d">هيسدد يوم</label><input id="cp-d" type="date" min="' + iso(today0()) + '"></div>' +
+    '<div class="field" style="margin:0"><label for="cp-n">ملاحظة</label><input id="cp-n" type="text" placeholder="مثلًا: هيدفع نص المتأخر"></div></div>' +
+    '<div class="two" style="margin-top:6px"><button type="button" class="btn small primary block" style="margin:0" data-act="collPromSave" data-id="' + c.n + '">حفظ</button><button type="button" class="btn small block" style="margin:0" data-act="collPromX">إلغاء</button></div>';
+  return h + '</li>';
+}
+function collHtml(rows){
+  var L = rows.map(function(r){ return { c: r.c, k: r.k, cs: collState(r.c, r.k) }; }).filter(function(x){ return x.cs; });
+  if (!L.length) return '<div class="card"><p class="empty" style="margin:0">مفيش عملاء متأخرين دلوقتي.</p></div>';
+  var groups = COLL.map(function(st){ return { t: st.t, title: 'محتاجين: ' + st.name, hint: st.hint, items: [] }; });
+  var prom = { title: 'وعدوا بالسداد', hint: 'بيظهروا تاني لو عدّى الميعاد ومدفعوش', items: [] }, ok = { title: 'اتعملهم الخطوة المطلوبة', hint: 'مستنيين الوقت للخطوة الجاية', items: [] };
+  L.forEach(function(x){
+    if (x.cs.prom) prom.items.push(x);
+    else if (x.cs.need) groups.filter(function(g){ return g.t === x.cs.need.t; })[0].items.push(x);
+    else ok.items.push(x);
+  });
+  var h = '<div class="tiles">' + groups.map(function(g){ return '<div class="tile"><span>' + esc(g.title.replace('محتاجين: ', '')) + '</span><b>' + g.items.length + '</b></div>'; }).join('') + '</div>';
+  h += '<p class="sub">الخطوة بتتحدد من مدة التأخير: شهر = تذكير، شهرين = الضامن، 3 شهور = إنذار، وبعد الإنذار بـ 15 يوم = أمر أداء. لو العميل سدد المتأخر بيخرج من هنا لوحده، ولو اتأخر تاني بيبدأ من الأول.</p>';
+  groups.concat([prom, ok]).forEach(function(g){
+    if (!g.items.length) return;
+    g.items.sort(function(a, b){ return b.k.late - a.k.late; });
+    var tot = 0; g.items.forEach(function(x){ tot += x.k.late; });
+    h += '<div class="card"><div class="c-top"><h2 style="margin:0">' + esc(g.title) + ' (' + g.items.length + ')</h2><b>' + fmt(round2(tot)) + ' جنيه</b></div><p class="sub" style="margin:4px 0 8px">' + esc(g.hint) + '</p><ul class="tl coll-list">' +
+      g.items.map(function(x){ return collRowHtml(x.c, x.k, x.cs); }).join('') + '</ul></div>';
+  });
+  h += '<button type="button" class="btn small" data-act="collCopy">نسخ قايمة المحامي (اللي محتاجين إنذار أو أمر أداء)</button>';
+  return h;
+}
+function collDetailHtml(c, k){
+  var cs = collState(c, k), all = (c.coll || []).slice().sort(function(a, b){ return a.d < b.d ? 1 : -1; });
+  if (!cs && !all.length) return '';
+  var h = '<details class="card"' + (cs ? ' open' : '') + '><summary><h2 style="display:inline">متابعة التحصيل</h2></summary>';
+  if (cs){
+    h += '<p style="margin:8px 0">' + (cs.prom ? 'وعد يسدد يوم <b>' + fmtISO(cs.prom.until) + '</b>' : cs.need ? 'الخطوة الجاية: <b>' + esc(cs.need.name) + '</b> <small>(' + esc(cs.need.hint) + ')</small>' : 'اتعملت الخطوة المطلوبة' + (cs.waitUntil ? '، وأمر الأداء يبقى متاح من ' + fmtISO(cs.waitUntil) : '')) + '</p>';
+    h += '<ul class="tl coll-list">' + collRowHtml(c, k, cs) + '</ul>';
+  }
+  if (isOwner()) h += '<div class="two" style="margin-top:8px;align-items:end"><div class="field" style="margin:0"><label for="cn-t">سجّل خطوة</label><select id="cn-t">' +
+    ['remind', 'guar', 'notice', 'order', 'note'].map(function(t){ return '<option value="' + t + '">' + COLL_NAME[t] + '</option>'; }).join('') + '</select></div>' +
+    '<div class="field" style="margin:0"><label for="cn-n">ملاحظة</label><input id="cn-n" type="text"></div></div><button type="button" class="btn small block" style="margin:6px 0 0" data-act="collAdd">تسجيل</button>';
+  if (all.length) h += '<ul class="tl" style="margin-top:10px">' + all.map(function(a){
+    return '<li><b>' + esc(COLL_NAME[a.t] || a.t) + (a.until ? ' (يوم ' + fmtISO(a.until) + ')' : '') + '</b><small>' + fmtISO(a.d) + (a.by ? ' · ' + esc(a.by) : '') + (a.note ? ' · ' + esc(a.note) : '') + '</small></li>';
+  }).join('') + '</ul>';
+  return h + '</details>';
+}
+function collPush(c, a){
+  a.d = a.d || iso(today0()); a.by = S.user.name;
+  c.coll = (c.coll || []).concat([a]); saveContract(c);
+  logAct('تحصيل: ' + (COLL_NAME[a.t] || a.t), c.name + ' (#' + c.n + ')' + (a.until ? ' · يوم ' + a.until : '') + (a.note ? ' · ' + a.note : ''), c.n);
+}
 /* ---------- national ID: what the 14 digits say, and reading them off the card photo with Gemini ---------- */
 var NID_GOV = { '01': 'القاهرة', '02': 'الإسكندرية', '03': 'بورسعيد', '04': 'السويس', '11': 'دمياط', '12': 'الدقهلية', '13': 'الشرقية', '14': 'القليوبية',
   '15': 'كفر الشيخ', '16': 'الغربية', '17': 'المنوفية', '18': 'البحيرة', '19': 'الإسماعيلية', '21': 'الجيزة', '22': 'بني سويف', '23': 'الفيوم', '24': 'المنيا',
@@ -2480,6 +2580,7 @@ function renderDetail(c){
       '<div class="field" style="margin:12px 0 0"><label for="early-pct">النسبة % (اكتبها بإيدك: 10 يعني الباقي من الكاش + 10%)</label><input id="early-pct" type="number" inputmode="decimal" min="0" step="any" value="' + esc(S.earlyPct && S.earlyPct[c.n] !== undefined ? S.earlyPct[c.n] : '') + '"></div>' +
       '<div id="early-out">' + earlyHtml(c, k) + '</div></details></div>';
   }
+  h += collDetailHtml(c, k);
   h += photosHtml(c);
   h += '<div class="card"><h2>الدفعات</h2>';
   if (S.justPaid && c.phone){
@@ -3108,11 +3209,12 @@ function renderRep(){
     return { c: c, k: k };
   });
   var tab = S.repTab || 'dash';
-  var tl = [['dash', 'لوحة التحكم'], ['profit', 'الجرد والأرباح'], ['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء'], ['log', 'سجل التعديلات'], ['bk', 'نسخة احتياطية']];
+  var tl = [['dash', 'لوحة التحكم'], ['profit', 'الجرد والأرباح'], ['month', 'التحصيل الشهري'], ['late', 'المتأخرين'], ['coll', 'خطوات التحصيل'], ['vip', 'المميزين'], ['rate', 'تقييم العملاء'], ['log', 'سجل التعديلات'], ['bk', 'نسخة احتياطية']];
   h += '<div class="filters">' + tl.map(function(t){ return '<button type="button" data-act="repTab" data-f="' + t[0] + '" aria-pressed="' + (tab === t[0]) + '">' + t[1] + '</button>'; }).join('') + '</div>';
 
   if (tab === 'log'){ if (S.logSub) S.logSub(); return h + (S.logErr ? '<p class="note">السجل محتاج تحديث قواعد Firebase.</p>' : '') + logHtml(); }
   if (tab === 'bk'){ return h + backupHtml(); }
+  if (tab === 'coll') return h + collHtml(rows);
   if (tab === 'dash' && backupDue()) h += '<p class="note">بقالك أسبوع من غير نسخة احتياطية. <button type="button" class="btn small" style="margin:0 6px" data-act="repTab" data-f="bk">اعمل نسخة</button></p>';
   if (tab === 'dash') h += dashHtml(rows);
   if (tab === 'profit') h += profitHtml(rows);
@@ -3895,6 +3997,26 @@ $('main').addEventListener('click', function(e){
   if (act === 'xlCancel'){ S.xlPlan = null; renderAll(); return; }
   if (act === 'copyBox'){ copyText(boxText()); return; }
   if (act === 'repTab'){ S.repTab = btn.dataset.f; S.limit = 60; renderAll(); window.scrollTo(0, 0); return; }
+  if (act === 'collDone' || act === 'collPromSave'){
+    var cc = findC(btn.dataset.id); if (!cc || !isOwner()) return;
+    if (act === 'collDone') collPush(cc, { t: btn.dataset.t });
+    else { var pdv = $('cp-d').value; if (!pdv){ toast('اختار يوم السداد'); return; } collPush(cc, { t: 'promise', until: pdv, note: $('cp-n').value.trim() }); S.collProm = null; }
+    renderAll(); toast('اتسجلت'); return;
+  }
+  if (act === 'collProm'){ S.collProm = String(btn.dataset.id); renderAll(); return; }
+  if (act === 'collPromX'){ S.collProm = null; renderAll(); return; }
+  if (act === 'collCopy'){
+    var lines = [];
+    S.contracts.forEach(function(x){
+      var kx = calc(x), cx = collState(x, kx); if (!cx || !cx.need || (cx.need.t !== 'notice' && cx.need.t !== 'order')) return;
+      lines.push('#' + x.n + ' · ' + x.name + (x.nid ? ' · رقم قومي ' + x.nid : '') + ' · ' + (x.phone || '') + ' · متأخر ' + fmt(kx.late) + ' · الباقي ' + fmt(kx.rem) +
+        (x.gname ? ' · الضامن ' + x.gname + (x.gphone ? ' ' + x.gphone : '') : '') + ' · المطلوب: ' + cx.need.name);
+    });
+    if (!lines.length){ toast('مفيش حد محتاج إنذار أو أمر أداء دلوقتي'); return; }
+    var txt = 'قايمة للمحامي - ' + S.set.shop + ' - ' + fmtISO(iso(today0())) + '\n\n' + lines.join('\n');
+    (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(function(){ toast('اتنسخت القايمة (' + lines.length + ')'); }, function(){ prompt('انسخ القايمة:', txt); });
+    return;
+  }
   if (act === 'linkAllN' || act === 'linkExact'){
     if (!isOwner()) return;
     var targets = act === 'linkExact' ? mergeSuggestions().filter(function(x){ return x.exact; }).map(function(x){ return x.c; }) : [findC(parseInt(btn.dataset.n, 10))];
@@ -3970,6 +4092,10 @@ $('main').addEventListener('click', function(e){
     saveContract(c); logAct('تحويل من المقدم', c.name + ' (#' + c.n + '): ' + fmt(oldX) + ' ← ' + fmt(pxa) + (pxa ? ' ' + ACCT[c.downAcct] : ''), c.n);
     renderAll(); toast('اتحفظ. الدرج والتحويلات اتعدلوا.');
   } else if (act === 'nidReadC'){ nidRead(c);
+  } else if (act === 'collAdd'){
+    if (!isOwner()) return;
+    collPush(c, { t: $('cn-t').value, note: $('cn-n').value.trim() }); renderAll(); toast('اتسجلت');
+  } else if (act === 'nidReadCX'){
   } else if (act === 'nidClose'){ S.nidRes = null; renderAll();
   } else if (act === 'nidSave'){
     if (!isOwner() || !S.nidRes || !S.nidRes.val) return;
