@@ -1943,9 +1943,23 @@ function devInfoHtml(imei, forN){
   imei = imeiClean(imei); if (!imei) return '';
   var d = devFind(imei), bad = imei.length === 15 && !imeiOk(imei);
   if (!d) return '<small style="color:var(--warn-ink)">' + (imei.length < 15 ? 'الـ IMEI ' + imei.length + ' رقم، المفروض 15' : bad ? 'الرقم ده فيه غلطة (رقم التحقق مش مظبوط)، راجعه' : 'الجهاز ده مش متسجل في المخزن. هيتحفظ الرقم مع العقد بس.') + '</small>';
-  if (d.status === 'stock') return '<small style="color:var(--good)">' + esc(d.model || 'جهاز') + ' · في المخزن</small>';
-  if (d.status === 'sold' && String(d.soldTo) === String(forN)) return '<small style="color:var(--good)">' + esc(d.model || 'جهاز') + ' · مربوط بالعقد ده</small>';
+  var det = '<br><span dir="ltr">IMEI1: ' + esc(d.id) + (d.imei2 ? '<br>IMEI2: ' + esc(d.imei2) : '') + (d.sn ? '<br>SN: ' + esc(d.sn) : '') + '</span>';
+  if (d.status === 'stock') return '<small style="color:var(--good);display:block;line-height:1.7">' + esc(d.model || 'جهاز') + ' · في المخزن' + det + '</small>';
+  if (d.status === 'sold' && String(d.soldTo) === String(forN)) return '<small style="color:var(--good);display:block;line-height:1.7">' + esc(d.model || 'جهاز') + ' · مربوط بالعقد ده' + det + '</small>';
   return '<small style="color:var(--bad)">' + esc(d.model || 'جهاز') + ' · ' + (d.status === 'sold' ? 'اتباع قبل كده' + (d.soldType === 'contract' ? ' في عقد #' + d.soldTo : ' نقدي') + ' يوم ' + fmtISO(d.soldAt) : 'مش في المخزن') + '</small>';
+}
+function devPickHtml(d){
+  // phones in stock (plus the one already on this contract), grouped by model
+  var cur = devFind(d.imei), list = S.devs.filter(function(x){ return x.status === 'stock' || (cur && x === cur); });
+  if (!list.length) return '';
+  var by = {}; list.forEach(function(x){ var m = x.model || 'بدون موديل'; (by[m] = by[m] || []).push(x); });
+  var h = '<select id="f-devpick" style="margin-bottom:6px"><option value="">اختار جهاز من المخزن (' + list.length + ')</option>';
+  Object.keys(by).sort().forEach(function(m){
+    h += '<optgroup label="' + esc(m) + ' (' + by[m].length + ')">';
+    by[m].forEach(function(x){ h += '<option value="' + esc(x.id) + '"' + (cur && cur === x ? ' selected' : '') + '>' + esc(m) + ' · ' + esc(x.id.slice(-6)) + (x.sn ? ' · SN ' + esc(x.sn.slice(-5)) : '') + '</option>'; });
+    h += '</optgroup>';
+  });
+  return h + '</select>';
 }
 function devSell(imei, how){
   // how: { type: 'contract'|'cash', to, date, price }
@@ -2742,7 +2756,7 @@ function renderForm(){
     '<div class="two">' + fld('phone', 'الموبايل (واتساب)', 'phone', d, tel) + fld('nid', 'الرقم القومي', 'nid', d, 'type="text" inputmode="numeric" dir="ltr" style="text-align:right"') + '</div>' +
     '<div id="nidHint">' + nidHintHtml(d.nid) + '</div>' +
     (d.editId && findC(d.editId) && cardPhotoFor(d.editId) ? '<button type="button" class="btn block ghost" style="margin:0 0 10px" data-act="nidReadF">' + (S.nidRes && S.nidRes.busy ? 'بقرا الرقم...' : 'اقرا الرقم القومي من صورة البطاقة') + '</button>' : '') +
-    fld('device', 'الجهاز', 'device', d) +
+    '<div class="field"><label for="f-devpick">الجهاز</label>' + devPickHtml(d) + '<input id="f-device" data-d="device" type="text" autocomplete="off" value="' + esc(d.device || '') + '" placeholder="أو اكتب اسم الجهاز"></div>' +
     '<div class="field"><label for="f-imei">IMEI الجهاز</label><div style="display:flex;gap:6px"><input id="f-imei" data-d="imei" type="text" inputmode="numeric" dir="ltr" autocomplete="off" value="' + esc(d.imei || '') + '" placeholder="اختياري · 15 رقم"><button type="button" class="btn" style="margin:0" data-act="scanOpen" data-t="f-imei">كاميرا</button></div><div id="imeiInfo">' + devInfoHtml(d.imei, d.editId) + '</div></div>' +
     '<div class="field"><label for="f-cat">التصنيف</label><select id="f-cat" data-d="cat">' + catOpts(d.cat) + '</select></div>' +
     fld('email', 'جيميل العميل (عشان يشوف كشف حسابه)', 'email', d, 'type="email" dir="ltr" style="text-align:right" autocomplete="off"') +
@@ -4832,6 +4846,15 @@ $('main').addEventListener('input', function(e){
     var bd = $('flcount'), fc = flCount(); if (bd){ bd.textContent = fc; bd.hidden = !fc; }
     return;
   }
+  if (t.id === 'f-devpick' && S.draft){
+    var pd = S.devs.filter(function(x){ return x.id === t.value; })[0];
+    S.draft.imei = pd ? pd.id : ''; if (pd) S.draft.device = pd.model || '';
+    var fi = $('f-imei'); if (fi) fi.value = S.draft.imei;
+    var fv = $('f-device'); if (fv) fv.value = S.draft.device || '';
+    var ii0 = $('imeiInfo'); if (ii0) ii0.innerHTML = devInfoHtml(S.draft.imei, S.draft.editId);
+    var pv0 = $('preview'); if (pv0) pv0.textContent = formPreview(S.draft);
+    return;
+  }
   if (t.id === 'early-pct'){
     var ce = findC(S.curId); if (!ce) return;
     S.earlyPct = S.earlyPct || {}; S.earlyPct[ce.n] = t.value; S.earlyOpen = ce.n;
@@ -4842,7 +4865,8 @@ $('main').addEventListener('input', function(e){
   S.draft[f] = t.value;
   var pv = $('preview'); if (pv) pv.textContent = formPreview(S.draft);
   if (f === 'imei'){ var ii = $('imeiInfo'); if (ii) ii.innerHTML = devInfoHtml(S.draft.imei, S.draft.editId);
-    var dv = devFind(S.draft.imei); if (dv && dv.status === 'stock' && !(S.draft.device || '').trim()){ S.draft.device = dv.model || ''; var fdv = $('f-device'); if (fdv) fdv.value = S.draft.device; } }
+    var dv = devFind(S.draft.imei), fp = $('f-devpick'); if (fp) fp.value = dv && fp.querySelector('option[value="' + dv.id + '"]') ? dv.id : '';
+    if (dv && dv.status === 'stock' && !(S.draft.device || '').trim()){ S.draft.device = dv.model || ''; var fdv = $('f-device'); if (fdv) fdv.value = S.draft.device; } }
   if (f === 'nid'){ var nh = $('nidHint'); if (nh) nh.innerHTML = nidHintHtml(S.draft.nid); }
   if (f === 'phone' || f === 'nid' || f === 'gphone' || f === 'name'){ var cr = $('credit'); if (cr) cr.innerHTML = creditHtml(S.draft); }
 });
