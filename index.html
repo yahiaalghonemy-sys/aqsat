@@ -2022,15 +2022,35 @@ function scanPanel(){
   else {
     h = '<p>' + (o.imeis.length ? 'IMEI: <b dir="ltr">' + o.imeis.join(' / ') + '</b>' : 'لسه ملقتش IMEI') + '</p>';
     if (t === 'recv' && !o.ean) h += '<p style="color:#fbbf24">بعّد الكاميرا شوية لحد ما الباركود اللي تحت (اللي تحته رقم بيبدأ بـ 6) يدخل في الصورة، عشان التطبيق يتعلم الموديل.</p>';
+    if (t === 'recv' && SCAN.labelMsg) h += '<p>' + esc(SCAN.labelMsg) + '</p>';
+    if (t === 'recv' && S.recv.model && !(o.ean && m)) h += '<p>الموديل: <b>' + esc(S.recv.model) + '</b></p>';
     if (t === 'recv') h += '<p>' + (o.ean ? (m ? 'الموديل: <b>' + esc(m.name) + '</b>' : 'باركود موديل جديد: <b dir="ltr">' + esc(o.ean) + '</b>' + (S.recv.model ? ' (هيتسجل باسم «' + esc(S.recv.model) + '»)' : ' · اكتب اسم الموديل بعد ما تقفل') ) : 'لسه ملقتش باركود الموديل') + '</p>';
   }
   h += '<div class="two"><button type="button" class="btn primary block" style="margin:0" data-sc="ok"' + (o.imeis.length ? '' : ' disabled') + '>' + (t === 'recv' ? 'ضيف الجهاز ده' : 'استخدم الرقم ده') + '</button><button type="button" class="btn block" style="margin:0" data-sc="close">قفل</button></div>' +
     (vals.length ? '<button type="button" class="btn small ghost crop-ghost block" style="margin:6px 0 0" data-sc="reset">امسح وابدأ من جديد</button>' : '');
   return h;
 }
+function scanMaybeReadLabel(v){
+  // the model name is printed as text, not a barcode: read it once per box type with Gemini
+  if (SCAN.target !== 'recv' || SCAN.labelBusy || !window.FB || !FB.readLabel) return;
+  var o = scanClassify(Object.keys(SCAN.found));
+  if (!o.imeis.length || S.recv.model || (o.ean && modelByEan(o.ean))) return;
+  var key = o.ean || o.imeis[0]; if (SCAN.labelTried === key) return;
+  SCAN.labelTried = key; SCAN.labelBusy = true;
+  var cv = document.createElement('canvas'), k = Math.min(1, 1600 / v.videoWidth); cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
+  cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
+  SCAN.labelMsg = 'بقرا اسم الموديل من على العلبة...'; var p = $('scanp'); if (p) p.innerHTML = scanPanel();
+  FB.readLabel(cv.toDataURL('image/jpeg', 0.85)).then(function(t){
+    t = String(t || '').trim().replace(/^["'«]|["'»]$/g, '');
+    SCAN.labelBusy = false;
+    if (!t || /^NONE$/i.test(t) || t.length > 60){ SCAN.labelMsg = 'مقدرتش أقرا اسم الموديل، اكتبه بإيدك في خانة الموديل.'; }
+    else { S.recv.model = t; S.recv.modelAuto = true; SCAN.labelMsg = ''; var mi = $('rv-model'); if (mi) mi.value = t; }
+    var p2 = $('scanp'); if (p2) p2.innerHTML = scanPanel();
+  }).catch(function(){ SCAN.labelBusy = false; SCAN.labelMsg = 'مقدرتش أقرا اسم الموديل، اكتبه بإيدك.'; var p3 = $('scanp'); if (p3) p3.innerHTML = scanPanel(); });
+}
 function scanOpen(target){
   if (!('BarcodeDetector' in window)){ toast('المتصفح ده مبيقراش باركود بالكاميرا. استخدم كروم على أندرويد، أو اكتب الرقم أو اقراه بمسدس الباركود.'); return; }
-  scanClose(); SCAN.target = target; SCAN.found = {};
+  scanClose(); SCAN.target = target; SCAN.found = {}; SCAN.labelTried = null; SCAN.labelBusy = false; SCAN.labelMsg = '';
   var ov = document.createElement('div'); ov.id = 'scanov'; ov.className = 'pview crop';
   ov.innerHTML = '<div class="scan-wrap"><video playsinline muted autoplay></video><div class="scan-line"></div></div><div id="scanp" class="crop-msg"></div>';
   document.body.appendChild(ov);
@@ -2046,6 +2066,7 @@ function scanOpen(target){
       if (m && !R.model) R.model = m.name;
       if (o.ean && !m && R.model){ var nm = { id: o.ean, ean: o.ean, name: R.model, by: S.user.name, byId: S.user.id }; S.models.push(nm); FB.setDoc('models/' + nm.id, nm).catch(function(){}); }
       if (rvAddItem({ imei: o.imeis[0], imei2: o.imeis[1] || '', sn: o.sn, model: m ? m.name : R.model, ean: o.ean })) toast('اتضاف · امسح العلبة اللي بعدها');
+      if (R.modelAuto){ R.model = ''; R.modelAuto = false; }  // the next box may be another model: read it again
       SCAN.found = {}; $('scanp').innerHTML = scanPanel(); renderAll();
     } else {
       var el = $(SCAN.target); if (el){ el.value = o.imeis[0]; el.dispatchEvent(new Event('input', { bubbles: true })); }
@@ -2063,6 +2084,7 @@ function scanOpen(target){
           var n0 = Object.keys(SCAN.found).length;
           bs.forEach(function(b){ if (b.rawValue) SCAN.found[b.rawValue.trim()] = 1; });
           if (Object.keys(SCAN.found).length !== n0){ var p = $('scanp'); if (p) p.innerHTML = scanPanel(); if (navigator.vibrate) navigator.vibrate(40); }
+          scanMaybeReadLabel(v);
         }).catch(function(){});
       }, 300);
     });
@@ -4766,7 +4788,7 @@ $('main').addEventListener('change', function(e){
     }
     S.xchecks[xd] = doc; FB.setDoc('xferChecks/' + xd, doc).catch(fail('مقدرتش أحفظ المراجعة.')); renderAll();
   }
-  else if (s === 'rvModel' || s === 'rvCost' || s === 'rvSup'){ S.recv[{ rvModel: 'model', rvCost: 'cost', rvSup: 'sup' }[s]] = t.value; }
+  else if (s === 'rvModel' || s === 'rvCost' || s === 'rvSup'){ if (s === 'rvModel') S.recv.modelAuto = false; S.recv[{ rvModel: 'model', rvCost: 'cost', rvSup: 'sup' }[s]] = t.value; }
   else if (s === 'stQ'){ S.stQ = t.value; renderAll(); var sq = $('st-q'); if (sq){ sq.focus(); sq.setSelectionRange(sq.value.length, sq.value.length); } }
   else if (s === 'bsInv' || s === 'bsDrawer'){
     S[s] = t.value; var bl = $('bs-live'); if (bl) bl.innerHTML = bsLiveHtml(bsLive(parseFloat(S.bsInv) || 0, parseFloat(S.bsDrawer !== undefined ? S.bsDrawer : boxDay(iso(today0())).expected) || 0));
@@ -4811,7 +4833,7 @@ if (cfg && cfg.apiKey && cfg.apiKey.indexOf('PASTE') < 0){
   const ref = (p) => fsM.doc(db, ...p.split('/'));
   const chg = (snap) => snap.docChanges().map((c) => ({ type: c.type, id: c.doc.id, data: c.doc.data() }));
   let aiModel = null;
-  const readNid = async (dataUrl) => {
+  const askImage = async (ask, dataUrl) => {
     if (!aiModel){
       const B2 = 'https://www.gstatic.com/firebasejs/12.18.0/';
       const [a2, aiM, acM] = await Promise.all([import(B2 + 'firebase-app.js'), import(B2 + 'firebase-ai.js'), import(B2 + 'firebase-app-check.js')]);
@@ -4822,9 +4844,6 @@ if (cfg && cfg.apiKey && cfg.apiKey.indexOf('PASTE') < 0){
       aiModel = (name) => aiM.getGenerativeModel(ai, { model: name, generationConfig: { temperature: 0 } });
     }
     const img = { inlineData: { data: dataUrl.split(',')[1], mimeType: 'image/jpeg' } };
-    const ask = 'This is a photo of an Egyptian national ID card (the front, maybe with the back under it). ' +
-      'Read the 14-digit national ID number (الرقم القومي) printed on the front in Arabic-Indic digits, usually at the bottom. ' +
-      'Reply with the 14 digits only, in Western digits 0-9, no spaces. If you cannot read all 14 digits with confidence, reply NONE. Do not guess.';
     let last;
     for (const m of ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-3.5-flash']){  // lite answers in seconds; the bigger models took over a minute
       try {
@@ -4835,8 +4854,15 @@ if (cfg && cfg.apiKey && cfg.apiKey.indexOf('PASTE') < 0){
     }
     throw last;
   };
+  const readNid = (dataUrl) => askImage('This is a photo of an Egyptian national ID card (the front, maybe with the back under it). ' +
+      'Read the 14-digit national ID number (الرقم القومي) printed on the front in Arabic-Indic digits, usually at the bottom. ' +
+      'Reply with the 14 digits only, in Western digits 0-9, no spaces. If you cannot read all 14 digits with confidence, reply NONE. Do not guess.', dataUrl);
+  const readLabel = (dataUrl) => askImage('This is the label on a mobile phone box. Read the product name printed on it ' +
+      '(brand, model, colour, RAM and storage), for example "REDMI Note 15 Black 6GB RAM 128GB ROM". ' +
+      'Reply in exactly this short form: Brand Model RAM/Storage Colour, e.g. "REDMI Note 15 6/128 Black". ' +
+      'Use the words printed on the box, nothing else. If you cannot read it, reply NONE.', dataUrl);
   window.FB = {
-    readNid,
+    readNid, readLabel,
     onAuth: (cb) => authM.onAuthStateChanged(auth, (u) => cb(u ? { email: u.email, name: u.displayName || '' } : null)),
     signIn: () => { const p = new authM.GoogleAuthProvider(); return authM.signInWithPopup(auth, p).catch((e) => {
       if (e && (e.code === 'auth/popup-blocked' || e.code === 'auth/operation-not-supported-in-this-environment')) return authM.signInWithRedirect(auth, p);
