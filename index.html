@@ -2043,12 +2043,12 @@ function scanClassify(vals){
   vals.forEach(function(v){
     var dg = v.replace(/\D/g, '');
     if (/^\d{15}$/.test(v) && imeiOk(v)){ if (o.imeis.indexOf(v) < 0) o.imeis.push(v); }
-    else if (/^\d{13}$/.test(v) || /^\d{12}$/.test(v)) o.ean = v;
+    else if (/^\d{13}$/.test(v) || /^\d{12}$/.test(v)){ var c = SCAN.found[v] || 0; if (c >= 2 && c > (o.eanN || 0)){ o.ean = v; o.eanN = c; } }
     else if (/IMEI/i.test(v) && dg.length === 15 && imeiOk(dg)){ if (o.imeis.indexOf(dg) < 0) o.imeis.push(dg); }
     else if (/^S\/?N[:\s]/i.test(v)) o.sn = v.replace(/^S\/?N[:\s]*/i, '');
     else if (!o.sn && !o.snMarked && v.length >= 6 && v.length <= 30 && !/\s/.test(v)) o.snGuess = o.snGuess || v;
   });
-  if (!o.sn && o.snGuess) o.sn = o.snGuess; delete o.snGuess; delete o.snMarked;
+  if (!o.sn && o.snGuess) o.sn = o.snGuess; delete o.snGuess; delete o.snMarked; delete o.eanN;
   var ord = SCAN.imeiOrder || [];
   o.imeis.sort(function(a, b){
     var ia = ord.indexOf(a), ib = ord.indexOf(b);
@@ -2074,7 +2074,7 @@ function scanPanel(){
     else if (o.imeis.length){
       if (o.ean && m) h += '<p style="font-size:.85rem">الاسم المتسجل للباركود ده: <b>' + esc(m.name) + '</b>. اللي هتكتبه هنا هيبقى الاسم الجديد ليه.</p>';
       h += '<p style="margin-top:10px"><b>' + (SCAN.boxModel ? '✓ ' : '٢) ') + 'اسم الموديل</b>' + (o.ean ? ' (أول مرة للموديل ده، بعد كده هيتعرف لوحده)' : '') + '</p>';
-      h += '<button type="button" class="btn small block" style="margin:0 0 6px" data-sc="label"' + (SCAN.labelBusy ? ' disabled' : '') + '>' + (SCAN.labelBusy ? 'بقرا الاسم...' : 'وجّه الكاميرا على اسم الموديل (فوق على الشمال) ودوس هنا') + '</button>';
+      h += '<button type="button" class="btn small block" style="margin:0 0 6px" data-sc="label"' + (SCAN.labelBusy ? ' disabled' : '') + '>' + (SCAN.labelBusy ? 'بقرا الاسم...' : 'وجّه الكاميرا على اسم الموديل (والرامات والمساحة واللون) ودوس هنا') + '</button>';
       if (SCAN.labelMsg) h += '<p style="color:#fbbf24">' + esc(SCAN.labelMsg) + '</p>';
       h += '<input id="sc-model" type="text" list="dl-models" dir="ltr" placeholder="أو اكتب الاسم بإيدك" value="' + esc(SCAN.boxModel || '') + '" style="width:100%;margin:0 0 4px">';
       if (SCAN.boxModel) h += '<p style="font-size:.8rem;margin:0 0 6px">راجع الاسم وصلّحه لو فيه غلط قبل ما تضيف.</p>';
@@ -2177,12 +2177,12 @@ function scanOpen(target){
       SCAN.timer = setInterval(function(){
         if (!v.videoWidth) return;
         SCAN.det.detect(v).then(function(bs){
-          var n0 = Object.keys(SCAN.found).length;
-          bs.forEach(function(b){ if (b.rawValue) SCAN.found[b.rawValue.trim()] = 1; });
+          var n0 = JSON.stringify(scanClassify(Object.keys(SCAN.found)));
+          bs.forEach(function(b){ if (b.rawValue){ var r = b.rawValue.trim(); SCAN.found[r] = (SCAN.found[r] || 0) + 1; } });
           // IMEI1 is printed above IMEI2: remember their order when both show in one frame
           var im = bs.filter(function(b){ var r = (b.rawValue || '').trim(); return /^\d{15}$/.test(r) && imeiOk(r); });
           if (im.length >= 2 && im[0].boundingBox) SCAN.imeiOrder = im.slice().sort(function(a, c){ return a.boundingBox.y - c.boundingBox.y; }).map(function(b){ return b.rawValue.trim(); });
-          if (Object.keys(SCAN.found).length !== n0){ var p = $('scanp'); if (p && !(document.activeElement && document.activeElement.id === 'sc-model')) p.innerHTML = scanPanel(); if (navigator.vibrate) navigator.vibrate(40); }
+          if (JSON.stringify(scanClassify(Object.keys(SCAN.found))) !== n0){ var p = $('scanp'); if (p && !(document.activeElement && document.activeElement.id === 'sc-model')) p.innerHTML = scanPanel(); if (navigator.vibrate) navigator.vibrate(40); }
         }).catch(function(){});
       }, 300);
     });
@@ -4998,11 +4998,12 @@ if (cfg && cfg.apiKey && cfg.apiKey.indexOf('PASTE') < 0){
   const readNid = (dataUrl) => askImage('This is a photo of an Egyptian national ID card (the front, maybe with the back under it). ' +
       'Read the 14-digit national ID number (الرقم القومي) printed on the front in Arabic-Indic digits, usually at the bottom. ' +
       'Reply with the 14 digits only, in Western digits 0-9, no spaces. If you cannot read all 14 digits with confidence, reply NONE. Do not guess.', dataUrl);
-  const readLabel = (dataUrl) => askImage('This is a photo of the label on a mobile phone box. The product name is printed in large text, ' +
-      'usually at the top left, on one or two lines: brand, model, colour, then RAM and storage. ' +
-      'Split those printed words into 5 parts and reply on one line as: brand | model | colour | RAM in GB | storage in GB, ' +
-      'using the words exactly as printed (the colour may be several words). Do not use the "Model:" code line, barcodes or any other text. ' +
-      'If the product name lines are not fully visible and sharp in this photo, reply NONE. Never guess or invent a name.', dataUrl);
+  const readLabel = (dataUrl) => askImage('This is a photo of the label on a mobile phone box. Find the phone\'s commercial name (brand and model, ' +
+      'for example the name printed in larger text), its RAM, its storage (ROM) and its colour. Labels differ: these may be on one line, ' +
+      'or on separate lines like "ROM: 64GB", "RAM: 4GB", "COLOR: ...", and may be anywhere on the label. ' +
+      'Ignore the "Model:" code line (a code like 2606FRN72Y or MLD-LX2), barcodes, IMEI, SN, dates and addresses. ' +
+      'Reply on one line as: brand | model | colour | RAM in GB | storage in GB, using the words exactly as printed; leave a part empty if it is not printed. ' +
+      'If the phone name is not visible and sharp in this photo, reply NONE. Never guess or invent a name.', dataUrl);
   window.FB = {
     readNid, readLabel,
     onAuth: (cb) => authM.onAuthStateChanged(auth, (u) => cb(u ? { email: u.email, name: u.displayName || '' } : null)),
