@@ -2010,6 +2010,7 @@ function devRowHtml(d){
       '<div class="field wide" style="margin:0"><label for="de-model">الموديل</label><input id="de-model" type="text" list="dl-models" value="' + esc(d.model || '') + '"></div>' +
       '<div class="field" style="margin:0"><label for="de-cost">سعر الشرا</label><input id="de-cost" type="number" inputmode="decimal" min="0" value="' + esc(d.cost || '') + '"></div>' +
       '<div class="field" style="margin:0"><label for="de-sup">التاجر</label><select id="de-sup"><option value="">—</option>' + S.sups.map(function(x){ return '<option value="' + esc(x.id) + '"' + (d.sup === x.id ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select></div>' +
+      (d.status === 'stock' ? '<div class="field" style="margin:0"><label for="de-imei1">IMEI1</label><input id="de-imei1" type="text" inputmode="numeric" dir="ltr" value="' + esc(d.id) + '"></div>' : '') +
       '<div class="field" style="margin:0"><label for="de-imei2">IMEI2</label><input id="de-imei2" type="text" inputmode="numeric" dir="ltr" value="' + esc(d.imei2 || '') + '"></div>' +
       '<div class="field" style="margin:0"><label for="de-sn">SN</label><input id="de-sn" type="text" dir="ltr" value="' + esc(d.sn || '') + '"></div></div>' +
       '<button type="button" class="btn small primary block" style="margin:8px 0 0" data-act="devSave" data-p="' + esc(d.id) + '">حفظ التعديل</button>' +
@@ -2079,6 +2080,21 @@ function scanBoxModel(o){
   if (S.recv.model && S.recv.modelTyped) return { name: S.recv.model, src: 'typed' };
   return { name: '', src: '' };
 }
+function labelName(t){
+  t = String(t || '').replace(/\s+/g, ' ').trim();
+  var ram = t.match(/(\d+)\s*GB\s*RAM/i), rom = t.match(/(\d+)\s*(GB|TB)\s*(ROM|storage)?(?!\s*RAM)/ig);
+  var st = null; if (rom) rom.forEach(function(x){ if (!/RAM/i.test(x) && (!ram || x !== ram[0])) st = st || x; });
+  if (ram && st){
+    var sn = st.match(/(\d+)\s*(GB|TB)/i), size = sn[2].toUpperCase() === 'TB' ? sn[1] + 'TB' : sn[1];
+    var rest = t.replace(ram[0], ' ').replace(st, ' ').replace(/\s+/g, ' ').trim();
+    var words = rest.split(' '), colour = [];
+    // colour words come after the model; keep everything else as brand + model
+    var cw = /^(black|white|blue|green|purple|gold|silver|grey|gray|pink|red|yellow|orange|violet|cyan|light|dark|midnight|ocean|mint|lavender|titanium|graphite|sky|ice|forest|sand|cream|coral|rose|starry|aurora|emerald|sapphire|jade|mist|frost)$/i;
+    while (words.length > 2 && cw.test(words[words.length - 1])) colour.unshift(words.pop());
+    return words.join(' ') + ' ' + ram[1] + '/' + size + (colour.length ? ' ' + colour.join(' ') : '');
+  }
+  return t;
+}
 function scanMaybeReadLabel(v, force){
   // the model name is printed as text, not a barcode: read it once per box type with Gemini
   if (SCAN.target !== 'recv' || SCAN.labelBusy || !window.FB || !FB.readLabel) return;
@@ -2090,7 +2106,7 @@ function scanMaybeReadLabel(v, force){
   cv.getContext('2d').drawImage(v, 0, 0, cv.width, cv.height);
   SCAN.labelMsg = 'بقرا اسم الموديل من على العلبة...'; var p = $('scanp'); if (p) p.innerHTML = scanPanel();
   FB.readLabel(cv.toDataURL('image/jpeg', 0.85)).then(function(t){
-    t = String(t || '').trim().replace(/^["'«]|["'»]$/g, '');
+    t = String(t || '').trim().replace(/^["'«]|["'»]$/g, ''); if (t && !/^NONE$/i.test(t)) t = labelName(t);
     SCAN.labelBusy = false;
     if (!t || /^NONE$/i.test(t) || t.length > 60){ SCAN.labelMsg = 'مقدرتش أقرا اسم الموديل. بعّد الكاميرا لحد ما الاسم يبان ودوس «يقرا اسم الموديل»، أو اكتبه بإيدك.'; }
     else { SCAN.boxModel = t; SCAN.labelMsg = ''; }
@@ -4408,11 +4424,21 @@ $('main').addEventListener('click', function(e){
   if (act === 'devOpen'){ S.devOpen = S.devOpen === btn.dataset.p ? null : btn.dataset.p; renderAll(); return; }
   if (act === 'devSave'){
     if (!isOwner()) return;
-    var de = devFind(btn.dataset.p); if (!de) return;
+    var de = S.devs.filter(function(x){ return x.id === btn.dataset.p; })[0]; if (!de) return;
     var before = (de.model || '') + ' · ' + fmt(de.cost || 0);
+    var n1 = $('de-imei1') ? imeiClean($('de-imei1').value) : de.id, oldId = de.id;
+    if (n1 !== de.id){
+      if (de.status !== 'stock'){ toast('مينفعش تغيّر IMEI1 لجهاز اتباع'); return; }
+      if (!imeiOk(n1)){ toast('رقم IMEI1 مش مظبوط (15 رقم)'); return; }
+      if (S.devs.some(function(x){ return x.id === n1; })){ toast('الرقم ده متسجل لجهاز تاني'); return; }
+    }
     de.model = $('de-model').value.trim(); var dcv = parseFloat($('de-cost').value); if (dcv > 0) de.cost = round2(dcv); else delete de.cost;
     de.sup = $('de-sup').value; de.imei2 = imeiClean($('de-imei2').value); de.sn = $('de-sn').value.trim();
-    FB.setDoc('devices/' + de.id, de).catch(fail('مقدرتش أحفظ.'));
+    if (n1 !== oldId){
+      de.id = n1; S.devOpen = n1;
+      FB.setDoc('devices/' + n1, de).then(function(){ return FB.delDoc('devices/' + oldId); }).catch(fail('مقدرتش أحفظ.'));
+      before = oldId + ' · ' + before;
+    } else FB.setDoc('devices/' + de.id, de).catch(fail('مقدرتش أحفظ.'));
     if (de.ean && de.model){ var mm = modelByEan(de.ean); if (!mm){ mm = { id: de.ean, ean: de.ean, name: de.model, by: S.user.name, byId: S.user.id }; S.models.push(mm); FB.setDoc('models/' + mm.id, mm).catch(function(){}); } else if (mm.name !== de.model){ mm.name = de.model; FB.setDoc('models/' + mm.id, mm).catch(function(){}); } }
     logAct('تعديل جهاز', de.id + ': ' + before + ' ← ' + (de.model || '') + ' · ' + fmt(de.cost || 0)); renderAll(); toast('اتحفظ'); return;
   }
@@ -4938,10 +4964,10 @@ if (cfg && cfg.apiKey && cfg.apiKey.indexOf('PASTE') < 0){
   const readNid = (dataUrl) => askImage('This is a photo of an Egyptian national ID card (the front, maybe with the back under it). ' +
       'Read the 14-digit national ID number (الرقم القومي) printed on the front in Arabic-Indic digits, usually at the bottom. ' +
       'Reply with the 14 digits only, in Western digits 0-9, no spaces. If you cannot read all 14 digits with confidence, reply NONE. Do not guess.', dataUrl);
-  const readLabel = (dataUrl) => askImage('This is the label on a mobile phone box. Read the product name printed on it ' +
-      '(brand, model, colour, RAM and storage), for example "REDMI Note 15 Black 6GB RAM 128GB ROM". ' +
-      'Reply in exactly this short form: Brand Model RAM/Storage Colour, e.g. "REDMI Note 15 6/128 Black". ' +
-      'Use the words printed on the box, nothing else. If you cannot read it, reply NONE.', dataUrl);
+  const readLabel = (dataUrl) => askImage('This is a photo of the label on a mobile phone box. The product name is printed in large text, ' +
+      'usually at the top left, on one or two lines: brand, model, colour, then RAM and storage. ' +
+      'Copy exactly those words as they are printed, on one line. Do not use the "Model:" code line, barcodes or any other text. ' +
+      'If the product name lines are not fully visible and sharp in this photo, reply NONE. Never guess or invent a name.', dataUrl);
   window.FB = {
     readNid, readLabel,
     onAuth: (cb) => authM.onAuthStateChanged(auth, (u) => cb(u ? { email: u.email, name: u.displayName || '' } : null)),
