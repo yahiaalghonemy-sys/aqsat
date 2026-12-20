@@ -397,6 +397,14 @@ a{color:var(--accent)}
 .coll-row .pi small{display:block}
 .coll-btns{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .coll-btns .btn{margin:0}
+.scan-hint{color:#cbd5e1;font-size:.85rem;margin:0;text-align:center}
+@media (orientation: landscape) and (max-height: 600px){
+  #scanov{display:grid !important;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:12px;padding:8px;align-items:center;overflow:hidden}
+  #scanov .scan-hint{display:none}
+  #scanov .scan-wrap{max-width:none;margin:0;width:100%}
+  #scanov .scan-wrap video{max-height:92vh;object-fit:contain}
+  #scanov #scanp{max-height:94vh;overflow-y:auto;width:auto;max-width:none;margin:0}
+}
 .scan-wrap{position:relative;width:100%;max-width:760px;margin:0 auto;border-radius:12px;overflow:hidden;background:#000}
 .scan-wrap video{display:block;width:100%;max-height:55vh;object-fit:cover}
 .scan-line{position:absolute;left:8%;right:8%;top:50%;height:2px;background:#4ade80;box-shadow:0 0 10px #4ade80}
@@ -2050,15 +2058,16 @@ function scanPanel(){
     if (t === 'recv' && S.recv.model && !(o.ean && m)) h += '<p>الموديل: <b>' + esc(S.recv.model) + '</b></p>';
     if (t === 'recv') h += '<p>' + (o.ean ? (m ? 'الموديل: <b>' + esc(m.name) + '</b>' : 'باركود موديل جديد: <b dir="ltr">' + esc(o.ean) + '</b>' + (S.recv.model ? ' (هيتسجل باسم «' + esc(S.recv.model) + '»)' : ' · اكتب اسم الموديل بعد ما تقفل') ) : 'لسه ملقتش باركود الموديل') + '</p>';
   }
+  if (t === 'recv' && vals.length && !S.recv.model && !(o.ean && m)) h += '<button type="button" class="btn small block" style="margin:0 0 8px" data-sc="label"' + (SCAN.labelBusy ? ' disabled' : '') + '>' + (SCAN.labelBusy ? 'بقرا الاسم...' : 'بعّد الكاميرا لحد ما الاسم يبان، ودوس هنا يقرا اسم الموديل') + '</button>';
   h += '<div class="two"><button type="button" class="btn primary block" style="margin:0" data-sc="ok"' + (o.imeis.length ? '' : ' disabled') + '>' + (t === 'recv' ? 'ضيف الجهاز ده' : 'استخدم الرقم ده') + '</button><button type="button" class="btn block" style="margin:0" data-sc="close">قفل</button></div>' +
     (vals.length ? '<button type="button" class="btn small ghost crop-ghost block" style="margin:6px 0 0" data-sc="reset">امسح وابدأ من جديد</button>' : '');
   return h;
 }
-function scanMaybeReadLabel(v){
+function scanMaybeReadLabel(v, force){
   // the model name is printed as text, not a barcode: read it once per box type with Gemini
   if (SCAN.target !== 'recv' || SCAN.labelBusy || !window.FB || !FB.readLabel) return;
   var o = scanClassify(Object.keys(SCAN.found));
-  if (!o.imeis.length || S.recv.model || (o.ean && modelByEan(o.ean))) return;
+  if ((!o.imeis.length && !force) || S.recv.model || (o.ean && modelByEan(o.ean))) return;
   var key = o.ean || o.imeis[0]; if (SCAN.labelTried === key) return;
   SCAN.labelTried = key; SCAN.labelBusy = true;
   var cv = document.createElement('canvas'), k = Math.min(1, 1600 / v.videoWidth); cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
@@ -2067,7 +2076,7 @@ function scanMaybeReadLabel(v){
   FB.readLabel(cv.toDataURL('image/jpeg', 0.85)).then(function(t){
     t = String(t || '').trim().replace(/^["'«]|["'»]$/g, '');
     SCAN.labelBusy = false;
-    if (!t || /^NONE$/i.test(t) || t.length > 60){ SCAN.labelMsg = 'مقدرتش أقرا اسم الموديل، اكتبه بإيدك في خانة الموديل.'; }
+    if (!t || /^NONE$/i.test(t) || t.length > 60){ SCAN.labelMsg = 'مقدرتش أقرا اسم الموديل. بعّد الكاميرا لحد ما الاسم يبان ودوس «يقرا اسم الموديل»، أو اكتبه بإيدك.'; }
     else { S.recv.model = t; S.recv.modelAuto = true; SCAN.labelMsg = ''; var mi = $('rv-model'); if (mi) mi.value = t; }
     var p2 = $('scanp'); if (p2) p2.innerHTML = scanPanel();
   }).catch(function(){ SCAN.labelBusy = false; SCAN.labelMsg = 'مقدرتش أقرا اسم الموديل، اكتبه بإيدك.'; var p3 = $('scanp'); if (p3) p3.innerHTML = scanPanel(); });
@@ -2077,13 +2086,15 @@ function scanOpen(target){
   scanClose(); SCAN.target = target; SCAN.found = {}; SCAN.labelTried = null; SCAN.labelBusy = false; SCAN.labelMsg = '';
   var ov = document.createElement('div'); ov.id = 'scanov'; ov.className = 'pview crop';
   ov.innerHTML = '<div class="scan-wrap"><video playsinline muted autoplay></video><div class="scan-line"></div></div><div id="scanp" class="crop-msg"></div>';
+  if (target === 'recv') ov.insertAdjacentHTML('afterbegin', '<p class="scan-hint">ممكن تمسك الموبايل بالعرض عشان الملصق كله يدخل في الصورة.</p>');
   document.body.appendChild(ov);
   $('scanp').innerHTML = scanPanel();
   ov.addEventListener('click', function(e){
     var b = e.target.closest('[data-sc]'); if (!b) return;
     var a = b.dataset.sc;
     if (a === 'close'){ scanClose(); renderAll(); return; }
-    if (a === 'reset'){ SCAN.found = {}; $('scanp').innerHTML = scanPanel(); return; }
+    if (a === 'reset'){ SCAN.found = {}; SCAN.labelTried = null; $('scanp').innerHTML = scanPanel(); return; }
+    if (a === 'label'){ SCAN.labelTried = null; scanMaybeReadLabel(ov.querySelector('video'), true); return; }
     var o = scanClassify(Object.keys(SCAN.found)); if (!o.imeis.length) return;
     if (SCAN.target === 'recv'){
       var m = o.ean ? modelByEan(o.ean) : null, R = S.recv;
@@ -2097,7 +2108,7 @@ function scanOpen(target){
       scanClose();
     }
   });
-  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false }).then(function(st){
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] }, audio: false }).then(function(st){
     SCAN.stream = st; var v = ov.querySelector('video'); v.srcObject = st;
     BarcodeDetector.getSupportedFormats().then(function(f){
       var want = ['code_128', 'ean_13', 'ean_8', 'upc_a', 'code_39', 'qr_code', 'data_matrix'].filter(function(x){ return f.indexOf(x) >= 0; });
