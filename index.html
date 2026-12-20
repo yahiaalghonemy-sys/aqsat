@@ -2790,7 +2790,8 @@ function renderForm(){
     '<div id="credit">' + creditHtml(d) + '</div>' +
     '<p id="preview" class="note">' + esc(formPreview(d)) + '</p>' +
     '<p id="formErr" class="err" role="alert" hidden></p>' +
-    '<button type="button" class="btn primary block" data-act="saveC">' + (pc ? 'حفظ الحسبة' : d.editId ? 'حفظ التعديلات' : 'إضافة العقد') + '</button>';
+    (d.editId ? '<div class="two"><button type="button" class="btn primary block" style="margin:0" data-act="saveC">' + (pc ? 'حفظ الحسبة' : 'حفظ التعديلات') + '</button><button type="button" class="btn block" style="margin:0" data-act="cancelEdit">إلغاء</button></div>'
+      : '<button type="button" class="btn primary block" data-act="saveC">إضافة العقد</button>');
 }
 function payEditHtml(c, p){
   var ty = p.type === DISC ? 'خصم' : p.type === 'تسوية' ? 'تسوية' : 'قسط', m = p.method || 'كاش', k = calc(c);
@@ -4102,7 +4103,7 @@ function route(){
   var prevView = S.view, prevCur = S.curId;
   if (TOP_VIEWS[prevView]) S.fromTop = prevView;
   // a customer opened from the new/edit form (e.g. from the credit check): «رجوع» goes back to the form with what was typed
-  if ((prevView === 'new' || prevView === 'edit') && S.draft && !S.justSaved) S.fromForm = prevView === 'new' ? 'new' : 'edit-' + prevCur;
+  if ((prevView === 'new' || prevView === 'edit') && S.draft && !S.justSaved && !(prevView === 'edit' && (getHash() || memHash) === 'c-' + prevCur)) S.fromForm = prevView === 'new' ? 'new' : 'edit-' + prevCur;
   else if (TOP_VIEWS[prevView]) S.fromForm = null;
   S.justSaved = false;
   var h = getHash() || memHash, m;
@@ -4485,6 +4486,10 @@ $('main').addEventListener('click', function(e){
     FB.batchSet(ops).catch(fail('مقدرتش أحفظ الأجهزة! اتأكد من النت.'));
     logAct('استلام أجهزة', R.items.length + ' جهاز · ' + (R.model || R.items[0].model) + (R.cost ? ' · ' + fmt(R.cost) + ' للجهاز' : ''));
     toast('اتحفظ ' + R.items.length + ' جهاز في المخزن'); S.recv = { model: '', cost: R.cost, price: '', sup: R.sup, items: [] }; renderAll(); return;
+  }
+  if (act === 'cancelEdit'){
+    var cid = S.draft && S.draft.editId; S.draft = null; S.fromForm = null; S.justSaved = true;
+    nav(cid ? 'c-' + cid : (S.fromTop || 'list')); window.scrollTo(0, 0); return;
   }
   if (act === 'devOpen'){ S.devOpen = S.devOpen === btn.dataset.p ? null : btn.dataset.p; renderAll(); return; }
   if (act === 'devSave'){
@@ -4989,7 +4994,7 @@ $('main').addEventListener('change', function(e){
 });
 $('main').addEventListener('focusout', function(){ setTimeout(function(){ if (needRender) safeRender(); }, 0); });
 $('back').addEventListener('click', function(){
-  if (S.view === 'edit' && S.curId) nav('c-' + S.curId);
+  if (S.view === 'edit' && S.curId){ S.draft = null; S.fromForm = null; nav('c-' + S.curId); }
   else if (S.view === 'detail' && S.fromForm && S.draft){ var ff = S.fromForm; S.fromForm = null; nav(ff); }
   else nav(S.fromTop || 'list');
 });
