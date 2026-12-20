@@ -2021,6 +2021,7 @@ function scanPanel(){
   if (!vals.length) h = '<p>وجّه الكاميرا على الباركود' + (t === 'recv' ? 'ات اللي على العلبة (الموديل والـ IMEI)' : ' بتاع الـ IMEI') + '.</p>';
   else {
     h = '<p>' + (o.imeis.length ? 'IMEI: <b dir="ltr">' + o.imeis.join(' / ') + '</b>' : 'لسه ملقتش IMEI') + '</p>';
+    if (t === 'recv' && !o.ean) h += '<p style="color:#fbbf24">بعّد الكاميرا شوية لحد ما الباركود اللي تحت (اللي تحته رقم بيبدأ بـ 6) يدخل في الصورة، عشان التطبيق يتعلم الموديل.</p>';
     if (t === 'recv') h += '<p>' + (o.ean ? (m ? 'الموديل: <b>' + esc(m.name) + '</b>' : 'باركود موديل جديد: <b dir="ltr">' + esc(o.ean) + '</b>' + (S.recv.model ? ' (هيتسجل باسم «' + esc(S.recv.model) + '»)' : ' · اكتب اسم الموديل بعد ما تقفل') ) : 'لسه ملقتش باركود الموديل') + '</p>';
   }
   h += '<div class="two"><button type="button" class="btn primary block" style="margin:0" data-sc="ok"' + (o.imeis.length ? '' : ' disabled') + '>' + (t === 'recv' ? 'ضيف الجهاز ده' : 'استخدم الرقم ده') + '</button><button type="button" class="btn block" style="margin:0" data-sc="close">قفل</button></div>' +
@@ -4320,6 +4321,8 @@ $('main').addEventListener('click', function(e){
       var dv = { id: it.imei, imei2: it.imei2 || '', sn: it.sn || '', ean: it.ean || '', model: it.model || R.model, status: 'stock', inAt: dt, sup: R.sup || '', by: S.user.name, byId: S.user.id };
       if (isOwner() && parseFloat(R.cost) > 0) dv.cost = round2(parseFloat(R.cost));
       S.devs.push(dv); ops.push(['devices/' + dv.id, dv]);
+      // teach the app this box barcode, so next time the model fills itself
+      if (dv.ean && !modelByEan(dv.ean)){ var lm = { id: dv.ean, ean: dv.ean, name: dv.model, by: S.user.name, byId: S.user.id }; S.models.push(lm); ops.push(['models/' + lm.id, lm]); }
     });
     FB.batchSet(ops).catch(fail('مقدرتش أحفظ الأجهزة! اتأكد من النت.'));
     logAct('استلام أجهزة', R.items.length + ' جهاز · ' + (R.model || R.items[0].model) + (R.cost ? ' · ' + fmt(R.cost) + ' للجهاز' : ''));
