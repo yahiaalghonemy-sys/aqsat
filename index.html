@@ -2082,6 +2082,13 @@ function scanBoxModel(o){
 }
 function labelName(t){
   t = String(t || '').replace(/\s+/g, ' ').trim();
+  var pp = t.split('|').map(function(x){ return x.trim(); });
+  if (pp.length >= 5 && pp[1]){
+    // brand | model | colour | RAM | storage
+    var num = function(x){ var m = String(x).match(/(\d+(?:\.\d+)?)\s*(TB)?/i); return m ? (m[2] ? m[1] + 'TB' : m[1]) : ''; };
+    var r = num(pp[3]), st = num(pp[4]), nm = (pp[0] && pp[1].toUpperCase().indexOf(pp[0].toUpperCase()) !== 0 ? pp[0] + ' ' : '') + pp[1];
+    return (nm + (r && st ? ' ' + r + '/' + st : '') + (pp[2] ? ' ' + pp[2] : '')).replace(/\s+/g, ' ').trim();
+  }
   var ram = t.match(/(\d+)\s*GB\s*RAM/i), rom = t.match(/(\d+)\s*(GB|TB)\s*(ROM|storage)?(?!\s*RAM)/ig);
   var st = null; if (rom) rom.forEach(function(x){ if (!/RAM/i.test(x) && (!ram || x !== ram[0])) st = st || x; });
   if (ram && st){
@@ -2089,7 +2096,7 @@ function labelName(t){
     var rest = t.replace(ram[0], ' ').replace(st, ' ').replace(/\s+/g, ' ').trim();
     var words = rest.split(' '), colour = [];
     // colour words come after the model; keep everything else as brand + model
-    var cw = /^(black|white|blue|green|purple|gold|silver|grey|gray|pink|red|yellow|orange|violet|cyan|light|dark|midnight|ocean|mint|lavender|titanium|graphite|sky|ice|forest|sand|cream|coral|rose|starry|aurora|emerald|sapphire|jade|mist|frost)$/i;
+    var cw = /^(black|white|blue|green|purple|gold|silver|grey|gray|pink|red|yellow|orange|violet|cyan|light|dark|deep|pale|bright|night|space|midnight|ocean|mint|lavender|titanium|graphite|sky|ice|forest|sand|cream|coral|rose|starry|aurora|emerald|sapphire|jade|mist|frost)$/i;
     while (words.length > 2 && cw.test(words[words.length - 1])) colour.unshift(words.pop());
     return words.join(' ') + ' ' + ram[1] + '/' + size + (colour.length ? ' ' + colour.join(' ') : '');
   }
@@ -4966,7 +4973,8 @@ if (cfg && cfg.apiKey && cfg.apiKey.indexOf('PASTE') < 0){
       'Reply with the 14 digits only, in Western digits 0-9, no spaces. If you cannot read all 14 digits with confidence, reply NONE. Do not guess.', dataUrl);
   const readLabel = (dataUrl) => askImage('This is a photo of the label on a mobile phone box. The product name is printed in large text, ' +
       'usually at the top left, on one or two lines: brand, model, colour, then RAM and storage. ' +
-      'Copy exactly those words as they are printed, on one line. Do not use the "Model:" code line, barcodes or any other text. ' +
+      'Split those printed words into 5 parts and reply on one line as: brand | model | colour | RAM in GB | storage in GB, ' +
+      'using the words exactly as printed (the colour may be several words). Do not use the "Model:" code line, barcodes or any other text. ' +
       'If the product name lines are not fully visible and sharp in this photo, reply NONE. Never guess or invent a name.', dataUrl);
   window.FB = {
     readNid, readLabel,
