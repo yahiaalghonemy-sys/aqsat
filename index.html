@@ -2070,8 +2070,9 @@ function scanPanel(){
     if (!o.imeis.length) h += '<p style="color:#fbbf24">وجّه الكاميرا على الباركودات اللي على يمين الملصق.</p>';
     else if (!o.ean) h += '<p style="color:#fbbf24">بعّد الكاميرا شوية لحد ما الباركود اللي تحت (رقمه بيبدأ بـ 6) يدخل في الصورة.</p>';
     // step 2: the model name, only for a box barcode the app doesn't know yet
-    if (o.ean && m) h += '<p>الموديل: <b>' + esc(m.name) + '</b> (متسجل قبل كده)</p>';
+    if (o.ean && m && !SCAN.fixModel) h += '<p>الموديل: <b>' + esc(m.name) + '</b> (متسجل قبل كده)</p><button type="button" class="btn small ghost crop-ghost block" style="margin:0 0 8px" data-sc="fix">الاسم ده غلط؟ صلّحه</button>';
     else if (o.imeis.length){
+      if (o.ean && m) h += '<p style="font-size:.85rem">الاسم المتسجل للباركود ده: <b>' + esc(m.name) + '</b>. اللي هتكتبه هنا هيبقى الاسم الجديد ليه.</p>';
       h += '<p style="margin-top:10px"><b>' + (SCAN.boxModel ? '✓ ' : '٢) ') + 'اسم الموديل</b>' + (o.ean ? ' (أول مرة للموديل ده، بعد كده هيتعرف لوحده)' : '') + '</p>';
       h += '<button type="button" class="btn small block" style="margin:0 0 6px" data-sc="label"' + (SCAN.labelBusy ? ' disabled' : '') + '>' + (SCAN.labelBusy ? 'بقرا الاسم...' : 'وجّه الكاميرا على اسم الموديل (فوق على الشمال) ودوس هنا') + '</button>';
       if (SCAN.labelMsg) h += '<p style="color:#fbbf24">' + esc(SCAN.labelMsg) + '</p>';
@@ -2087,7 +2088,7 @@ function scanPanel(){
 function scanBoxModel(o){
   // which model name this box gets: what Gemini read off this box first, then what was typed in the model field
   var m = o.ean ? modelByEan(o.ean) : null;
-  if (m) return { name: m.name, src: 'ean' };
+  if (m && !(SCAN.fixModel && SCAN.boxModel)) return { name: m.name, src: 'ean' };
   if (SCAN.boxModel) return { name: SCAN.boxModel, src: 'label' };
   if (S.recv.model && S.recv.modelTyped) return { name: S.recv.model, src: 'typed' };   // typed in the form before opening the camera
   return { name: '', src: '' };
@@ -2118,7 +2119,7 @@ function scanMaybeReadLabel(v, force){
   // the model name is printed as text, not a barcode: read it once per box type with Gemini
   if (SCAN.target !== 'recv' || SCAN.labelBusy || !window.FB || !FB.readLabel) return;
   var o = scanClassify(Object.keys(SCAN.found));
-  if (!force || (o.ean && modelByEan(o.ean))) return;
+  if (!force || (o.ean && modelByEan(o.ean) && !SCAN.fixModel)) return;
   var key = Date.now();
   SCAN.labelTried = key; SCAN.labelBusy = true;
   var cv = document.createElement('canvas'), k = Math.min(1, 1600 / v.videoWidth); cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
@@ -2134,7 +2135,7 @@ function scanMaybeReadLabel(v, force){
 }
 function scanOpen(target){
   if (!('BarcodeDetector' in window)){ toast('المتصفح ده مبيقراش باركود بالكاميرا. استخدم كروم على أندرويد، أو اكتب الرقم أو اقراه بمسدس الباركود.'); return; }
-  scanClose(); SCAN.target = target; SCAN.found = {}; SCAN.imeiOrder = null; SCAN.boxModel = ''; SCAN.labelTried = null; SCAN.labelBusy = false; SCAN.labelMsg = '';
+  scanClose(); SCAN.target = target; SCAN.found = {}; SCAN.fixModel = false; SCAN.imeiOrder = null; SCAN.boxModel = ''; SCAN.labelTried = null; SCAN.labelBusy = false; SCAN.labelMsg = '';
   var ov = document.createElement('div'); ov.id = 'scanov'; ov.className = 'pview crop';
   ov.innerHTML = '<div class="scan-wrap"><video playsinline muted autoplay></video><div class="scan-line"></div></div><div id="scanp" class="crop-msg"></div>';
   if (target === 'recv') ov.insertAdjacentHTML('afterbegin', '<p class="scan-hint">ممكن تمسك الموبايل بالعرض عشان الملصق كله يدخل في الصورة.</p>');
@@ -2145,16 +2146,24 @@ function scanOpen(target){
     var b = e.target.closest('[data-sc]'); if (!b) return;
     var a = b.dataset.sc;
     if (a === 'close'){ scanClose(); renderAll(); return; }
-    if (a === 'reset'){ SCAN.found = {}; SCAN.imeiOrder = null; SCAN.labelTried = null; SCAN.boxModel = ''; SCAN.labelMsg = ''; $('scanp').innerHTML = scanPanel(); return; }
+    if (a === 'reset'){ SCAN.found = {}; SCAN.fixModel = false; SCAN.imeiOrder = null; SCAN.labelTried = null; SCAN.boxModel = ''; SCAN.labelMsg = ''; $('scanp').innerHTML = scanPanel(); return; }
+    if (a === 'fix'){ SCAN.fixModel = true; SCAN.boxModel = ''; $('scanp').innerHTML = scanPanel(); return; }
     if (a === 'label'){ scanMaybeReadLabel(ov.querySelector('video'), true); return; }
     var o = scanClassify(Object.keys(SCAN.found)); if (!o.imeis.length) return;
     if (SCAN.target === 'recv'){
       if (SCAN.labelBusy) return;
       var m = o.ean ? modelByEan(o.ean) : null, bm = scanBoxModel(o);
+      // a corrected name replaces the one learned for this box barcode, and fixes phones in stock that carry the old one
+      if (o.ean && m && SCAN.fixModel && bm.name && bm.name !== m.name){
+        var oldN = m.name; m.name = bm.name; FB.setDoc('models/' + m.id, m).catch(function(){});
+        S.devs.forEach(function(x){ if (x.ean === o.ean && x.model === oldN && x.status === 'stock'){ x.model = bm.name; FB.setDoc('devices/' + x.id, x).catch(function(){}); } });
+        S.recv.items.forEach(function(x){ if (x.ean === o.ean) x.model = bm.name; });
+        logAct('تعديل اسم موديل', o.ean + ': ' + oldN + ' ← ' + bm.name);
+      }
       // teach the box barcode only from this box's own label or a name typed for it, never from the last box
       if (o.ean && !m && bm.name){ var nm = { id: o.ean, ean: o.ean, name: bm.name, by: S.user.name, byId: S.user.id }; S.models.push(nm); FB.setDoc('models/' + nm.id, nm).catch(function(){}); }
       if (rvAddItem({ imei: o.imeis[0], imei2: o.imeis[1] || '', sn: o.sn, model: bm.name, ean: o.ean })) toast('اتضاف · امسح العلبة اللي بعدها');
-      SCAN.found = {}; SCAN.imeiOrder = null; SCAN.boxModel = ''; SCAN.labelTried = null; SCAN.labelMsg = ''; $('scanp').innerHTML = scanPanel(); renderAll();
+      SCAN.found = {}; SCAN.fixModel = false; SCAN.imeiOrder = null; SCAN.boxModel = ''; SCAN.labelTried = null; SCAN.labelMsg = ''; $('scanp').innerHTML = scanPanel(); renderAll();
     } else {
       var el = $(SCAN.target); if (el){ el.value = o.imeis[0]; el.dispatchEvent(new Event('input', { bubbles: true })); }
       scanClose();
