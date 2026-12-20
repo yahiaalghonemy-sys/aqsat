@@ -2012,7 +2012,8 @@ function devRowHtml(d){
       '<div class="field" style="margin:0"><label for="de-sup">التاجر</label><select id="de-sup"><option value="">—</option>' + S.sups.map(function(x){ return '<option value="' + esc(x.id) + '"' + (d.sup === x.id ? ' selected' : '') + '>' + esc(x.name) + '</option>'; }).join('') + '</select></div>' +
       '<div class="field" style="margin:0"><label for="de-imei2">IMEI2</label><input id="de-imei2" type="text" inputmode="numeric" dir="ltr" value="' + esc(d.imei2 || '') + '"></div>' +
       '<div class="field" style="margin:0"><label for="de-sn">SN</label><input id="de-sn" type="text" dir="ltr" value="' + esc(d.sn || '') + '"></div></div>' +
-      '<button type="button" class="btn small primary block" style="margin:8px 0 0" data-act="devSave" data-p="' + esc(d.id) + '">حفظ التعديل</button></details>';
+      '<button type="button" class="btn small primary block" style="margin:8px 0 0" data-act="devSave" data-p="' + esc(d.id) + '">حفظ التعديل</button>' +
+      (d.status === 'stock' && imeiOk(d.imei2 || '') ? '<button type="button" class="btn small block" style="margin:6px 0 0" data-act="devSwap" data-p="' + esc(d.id) + '">بدّل IMEI1 و IMEI2</button>' : '') + '</details>';
     var acts = '';
     if (sold) acts += '<button type="button" class="btn small" style="margin:0" data-act="devBack" data-p="' + esc(d.id) + '">' + (S.confirm === 'devBack:' + d.id ? 'تأكيد: رجّعه المخزن' : 'رجّعه المخزن') + '</button>';
     if (d.status === 'stock') acts += delBtn('devDel', d.id);
@@ -2044,6 +2045,12 @@ function scanClassify(vals){
     else if (/^\d{13}$/.test(v) || /^\d{12}$/.test(v)) o.ean = v;
     else if (/IMEI/i.test(v) && dg.length === 15 && imeiOk(dg)){ if (o.imeis.indexOf(dg) < 0) o.imeis.push(dg); }
     else if (!o.sn && v.length >= 6) o.sn = v.replace(/^SN:?/i, '');
+  });
+  var ord = SCAN.imeiOrder || [];
+  o.imeis.sort(function(a, b){
+    var ia = ord.indexOf(a), ib = ord.indexOf(b);
+    if (ia >= 0 && ib >= 0) return ia - ib;
+    return a < b ? -1 : 1;   // otherwise IMEI1 is usually the smaller number
   });
   return o;
 }
@@ -2092,7 +2099,7 @@ function scanMaybeReadLabel(v, force){
 }
 function scanOpen(target){
   if (!('BarcodeDetector' in window)){ toast('المتصفح ده مبيقراش باركود بالكاميرا. استخدم كروم على أندرويد، أو اكتب الرقم أو اقراه بمسدس الباركود.'); return; }
-  scanClose(); SCAN.target = target; SCAN.found = {}; SCAN.labelTried = null; SCAN.labelBusy = false; SCAN.labelMsg = '';
+  scanClose(); SCAN.target = target; SCAN.found = {}; SCAN.imeiOrder = null; SCAN.boxModel = ''; SCAN.labelTried = null; SCAN.labelBusy = false; SCAN.labelMsg = '';
   var ov = document.createElement('div'); ov.id = 'scanov'; ov.className = 'pview crop';
   ov.innerHTML = '<div class="scan-wrap"><video playsinline muted autoplay></video><div class="scan-line"></div></div><div id="scanp" class="crop-msg"></div>';
   if (target === 'recv') ov.insertAdjacentHTML('afterbegin', '<p class="scan-hint">ممكن تمسك الموبايل بالعرض عشان الملصق كله يدخل في الصورة.</p>');
@@ -2102,7 +2109,7 @@ function scanOpen(target){
     var b = e.target.closest('[data-sc]'); if (!b) return;
     var a = b.dataset.sc;
     if (a === 'close'){ scanClose(); renderAll(); return; }
-    if (a === 'reset'){ SCAN.found = {}; SCAN.labelTried = null; SCAN.boxModel = ''; SCAN.labelMsg = ''; $('scanp').innerHTML = scanPanel(); return; }
+    if (a === 'reset'){ SCAN.found = {}; SCAN.imeiOrder = null; SCAN.labelTried = null; SCAN.boxModel = ''; SCAN.labelMsg = ''; $('scanp').innerHTML = scanPanel(); return; }
     if (a === 'label'){ SCAN.labelTried = null; scanMaybeReadLabel(ov.querySelector('video'), true); return; }
     var o = scanClassify(Object.keys(SCAN.found)); if (!o.imeis.length) return;
     if (SCAN.target === 'recv'){
@@ -2111,7 +2118,7 @@ function scanOpen(target){
       // teach the box barcode only from this box's own label or a name typed for it, never from the last box
       if (o.ean && !m && bm.name){ var nm = { id: o.ean, ean: o.ean, name: bm.name, by: S.user.name, byId: S.user.id }; S.models.push(nm); FB.setDoc('models/' + nm.id, nm).catch(function(){}); }
       if (rvAddItem({ imei: o.imeis[0], imei2: o.imeis[1] || '', sn: o.sn, model: bm.name, ean: o.ean })) toast('اتضاف · امسح العلبة اللي بعدها');
-      SCAN.found = {}; SCAN.boxModel = ''; SCAN.labelTried = null; SCAN.labelMsg = ''; $('scanp').innerHTML = scanPanel(); renderAll();
+      SCAN.found = {}; SCAN.imeiOrder = null; SCAN.boxModel = ''; SCAN.labelTried = null; SCAN.labelMsg = ''; $('scanp').innerHTML = scanPanel(); renderAll();
     } else {
       var el = $(SCAN.target); if (el){ el.value = o.imeis[0]; el.dispatchEvent(new Event('input', { bubbles: true })); }
       scanClose();
@@ -2127,6 +2134,9 @@ function scanOpen(target){
         SCAN.det.detect(v).then(function(bs){
           var n0 = Object.keys(SCAN.found).length;
           bs.forEach(function(b){ if (b.rawValue) SCAN.found[b.rawValue.trim()] = 1; });
+          // IMEI1 is printed above IMEI2: remember their order when both show in one frame
+          var im = bs.filter(function(b){ var r = (b.rawValue || '').trim(); return /^\d{15}$/.test(r) && imeiOk(r); });
+          if (im.length >= 2 && im[0].boundingBox) SCAN.imeiOrder = im.slice().sort(function(a, c){ return a.boundingBox.y - c.boundingBox.y; }).map(function(b){ return b.rawValue.trim(); });
           if (Object.keys(SCAN.found).length !== n0){ var p = $('scanp'); if (p) p.innerHTML = scanPanel(); if (navigator.vibrate) navigator.vibrate(40); }
           scanMaybeReadLabel(v);
         }).catch(function(){});
@@ -4412,6 +4422,14 @@ $('main').addEventListener('click', function(e){
     var db0 = devFind(btn.dataset.p); if (!db0) return;
     var was = db0.soldType === 'contract' ? 'عقد #' + db0.soldTo : 'نقدي';
     devRelease(db0.id, db0.soldTo); logAct('رجوع جهاز للمخزن', db0.id + ' · كان ' + was); renderAll(); toast('رجع المخزن'); return;
+  }
+  if (act === 'devSwap'){
+    if (!isOwner()) return;
+    var sw = devFind(btn.dataset.p); if (!sw || sw.status !== 'stock' || !imeiOk(sw.imei2 || '') || S.devs.some(function(x){ return x.id === sw.imei2; })) return;
+    var nd = JSON.parse(JSON.stringify(sw)); nd.id = sw.imei2; nd.imei2 = sw.id;
+    S.devs = S.devs.filter(function(x){ return x.id !== sw.id; }); S.devs.push(nd); S.devOpen = nd.id;
+    FB.setDoc('devices/' + nd.id, nd).then(function(){ return FB.delDoc('devices/' + sw.id); }).catch(fail('مقدرتش أحفظ.'));
+    logAct('تعديل جهاز', 'تبديل IMEI1 و IMEI2: ' + sw.id + ' ← ' + nd.id); renderAll(); toast('اتبدلوا'); return;
   }
   if (act === 'devDel'){
     if (!isOwner()) return;
