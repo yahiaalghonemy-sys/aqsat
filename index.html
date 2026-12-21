@@ -1996,9 +1996,25 @@ function renderStock(){
   if (q){
     h += shown.length ? '<ul class="pay-list">' + shown.slice(0, 50).map(devRowHtml).join('') + '</ul>' : '<p class="empty" style="margin:0">مفيش جهاز بالرقم ده.</p>';
   } else {
-    var by = {}; inS.forEach(function(d){ var m = d.model || 'من غير موديل'; (by[m] = by[m] || []).push(d); });
-    var ms = Object.keys(by).sort(function(a, b){ return by[b].length - by[a].length; });
-    h += ms.length ? ms.map(function(m){ return '<details style="margin-bottom:6px"' + (by[m].some(function(d){ return d.id === S.devOpen; }) || S.stOpenM === m ? ' open' : '') + ' data-m="' + esc(m) + '"><summary><b>' + esc(m) + '</b> · ' + by[m].length + ' جهاز</summary><ul class="pay-list">' + by[m].map(devRowHtml).join('') + '</ul></details>'; }).join('') : '<p class="empty" style="margin:0">لسه مفيش أجهزة في المخزن.</p>';
+    // brand (first word of the name) → model → phones, each with its count
+    var cnt = function(n){ return n === 1 ? 'جهاز واحد' : n === 2 ? 'جهازين' : n + (n <= 10 ? ' أجهزة' : ' جهاز'); };
+    var brands = {};
+    inS.forEach(function(d){
+      var m = d.model || 'من غير موديل', br = d.model ? m.split(' ')[0].toUpperCase() : 'من غير موديل';
+      var B = brands[br] = brands[br] || { n: 0, cost: 0, models: {} }; B.n++; B.cost += +d.cost || 0;
+      (B.models[m] = B.models[m] || []).push(d);
+    });
+    var bk = Object.keys(brands).sort(function(a, b){ return brands[b].n - brands[a].n; });
+    if (bk.length > 1) h += '<div class="qgrid" style="margin-bottom:10px">' + bk.map(function(br){ return '<button type="button" class="qbtn" data-act="stBrand" data-b="' + esc(br) + '"' + (S.stBrand === br ? ' style="border-color:var(--sec)"' : '') + '><b>' + esc(br) + '</b><span>' + cnt(brands[br].n) + '</span></button>'; }).join('') + '</div>';
+    h += bk.length ? bk.map(function(br){
+      var B = brands[br], ms = Object.keys(B.models).sort(function(a, b){ return B.models[b].length - B.models[a].length || (a < b ? -1 : 1); });
+      var openB = S.stBrand === br || (S.stOpen || {})['b:' + br] || bk.length === 1 || ms.some(function(m){ return B.models[m].some(function(d){ return d.id === S.devOpen; }); });
+      return '<details class="st-brand" style="margin-bottom:8px"' + (openB ? ' open' : '') + ' data-b="' + esc(br) + '"><summary style="font-size:1.05rem"><b>' + esc(br) + '</b> · ' + cnt(B.n) + (own && B.cost ? ' · ' + fmt(round2(B.cost)) + ' جنيه' : '') + '</summary>' +
+        '<div style="padding-inline-start:10px;margin-top:6px">' + ms.map(function(m){
+          var L = B.models[m];
+          return '<details style="margin-bottom:6px"' + (L.some(function(d){ return d.id === S.devOpen; }) || (S.stOpen || {})['m:' + m] ? ' open' : '') + ' data-m="' + esc(m) + '"><summary><b>' + esc(m) + '</b> · ' + cnt(L.length) + '</summary><ul class="pay-list">' + L.map(devRowHtml).join('') + '</ul></details>';
+        }).join('') + '</div></details>';
+    }).join('') : '<p class="empty" style="margin:0">لسه مفيش أجهزة في المخزن.</p>';
   }
   h += '</div>';
   var sold = S.devs.filter(function(d){ return d.status === 'sold'; }).sort(function(a, b){ return (a.soldAt || '') < (b.soldAt || '') ? 1 : -1; }).slice(0, 15);
@@ -4104,6 +4120,12 @@ function enhanceSegs(root){
     sel.addEventListener('change', function(){ Array.prototype.forEach.call(box.children, function(x){ x.setAttribute('aria-pressed', String(x.dataset.v === sel.value)); }); });
   });
 }
+// remember which stock groups are open, so a refresh doesn't fold them
+document.addEventListener('toggle', function(e){
+  var d = e.target; if (!d || d.tagName !== 'DETAILS' || S.view !== 'stock') return;
+  var k = d.dataset.b ? 'b:' + d.dataset.b : d.dataset.m ? 'm:' + d.dataset.m : ''; if (!k) return;
+  S.stOpen = S.stOpen || {}; if (d.open) S.stOpen[k] = 1; else { delete S.stOpen[k]; if (d.dataset.b && S.stBrand === d.dataset.b) S.stBrand = ''; }
+}, true);
 new MutationObserver(function(){ enhanceSegs($('main')); if (S.cam) camStart(); }).observe($('main'), { childList: true });
 function safeRender(){
   var a = document.activeElement;
@@ -4514,6 +4536,7 @@ $('main').addEventListener('click', function(e){
     logAct('استلام أجهزة', R.items.length + ' جهاز · ' + (R.model || R.items[0].model) + (R.cost ? ' · ' + fmt(R.cost) + ' للجهاز' : ''));
     toast('اتحفظ ' + R.items.length + ' جهاز في المخزن'); S.recv = { model: '', cost: R.cost, price: '', sup: R.sup, items: [] }; renderAll(); return;
   }
+  if (act === 'stBrand'){ S.stBrand = S.stBrand === btn.dataset.b ? '' : btn.dataset.b; renderAll(); var el = document.querySelector('details.st-brand[data-b="' + btn.dataset.b + '"]'); if (el && S.stBrand) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
   if (act === 'cancelEdit'){
     var cid = S.draft && S.draft.editId; S.draft = null; S.fromForm = null; S.justSaved = true;
     nav(cid ? 'c-' + cid : (S.fromTop || 'list')); window.scrollTo(0, 0); return;
