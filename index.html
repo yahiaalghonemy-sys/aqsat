@@ -439,6 +439,10 @@ details[open]>summary .stb-car{transform:rotate(180deg)}
 :root[data-theme="dark"] .stm-n b{color:hsl(var(--h) 75% 70%)}
 .stm-n small{font-size:.7rem;color:var(--muted);margin-top:2px}
 .stm .pay-list{margin:0;padding:0 10px 8px;border-top:1px dashed var(--line)}
+.dp-row{width:100%;display:grid;grid-template-columns:1fr auto;gap:2px 10px;align-items:center;text-align:start;font:inherit;color:var(--ink);background:none;border:0;padding:8px 2px;cursor:pointer}
+.dp-row span{font-weight:800}.dp-row small{grid-column:1;color:var(--muted);font-size:.8rem}
+.dp-row b{grid-row:1/3;grid-column:2;font-size:.85rem;padding:6px 12px;border-radius:999px;background:hsl(var(--h,210) 65% 45%);color:#fff}
+.dp-row.on b{background:var(--good,#16a34a)}
 .dev-card{margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--sec-soft)}
 .crop{background:#0b1220;gap:10px;justify-content:flex-start;padding-top:calc(14px + env(safe-area-inset-top));overflow-y:auto}
 .crop-msg{color:#fff;margin:0;text-align:center;font-size:.95rem;line-height:1.6}
@@ -1980,17 +1984,12 @@ function devInfoHtml(imei, forN){
   return '<small style="color:var(--bad)">' + esc(d.model || 'جهاز') + ' · ' + (d.status === 'sold' ? 'اتباع قبل كده' + (d.soldType === 'contract' ? ' في عقد #' + d.soldTo : ' نقدي') + ' يوم ' + fmtISO(d.soldAt) : 'مش في المخزن') + '</small>';
 }
 function devPickHtml(d){
-  // phones in stock (plus the one already on this contract), grouped by model
-  var cur = devFind(d.imei), list = S.devs.filter(function(x){ return x.status === 'stock' || (cur && x === cur); });
-  if (!list.length) return '';
-  var by = {}; list.forEach(function(x){ var m = x.model || 'بدون موديل'; (by[m] = by[m] || []).push(x); });
-  var h = '<select id="f-devpick" style="margin-bottom:6px"><option value="">اختار جهاز من المخزن (' + list.length + ')</option>';
-  Object.keys(by).sort().forEach(function(m){
-    h += '<optgroup label="' + esc(m) + ' (' + by[m].length + ')">';
-    by[m].forEach(function(x){ h += '<option value="' + esc(x.id) + '"' + (cur && cur === x ? ' selected' : '') + '>' + esc(m) + ' · ' + esc(x.id.slice(-6)) + (x.sn ? ' · SN ' + esc(x.sn.slice(-5)) : '') + '</option>'; });
-    h += '</optgroup>';
-  });
-  return h + '</select>';
+  var cur = devFind(d.imei), list = S.devs.filter(function(x){ return x.status === 'stock'; });
+  if (!list.length && !cur) return '';
+  var h = '<div class="devpick">';
+  h += '<button type="button" class="btn block" style="margin:0 0 6px;justify-content:space-between;display:flex" data-act="pickToggle" aria-expanded="' + !!S.pickOpen + '"><span>' + (cur ? '✓ ' + esc(cur.model || 'جهاز') + ' · …' + esc(cur.id.slice(-6)) : 'اختار جهاز من المخزن (' + list.length + ')') + '</span><span aria-hidden="true">' + (S.pickOpen ? '▴' : '▾') + '</span></button>';
+  if (S.pickOpen) h += '<div style="border:1px solid var(--line);border-radius:14px;padding:10px;margin-bottom:8px">' + stockTreeHtml(list, false, true) + '</div>';
+  return h + '</div>';
 }
 function devSell(imei, how){
   // how: { type: 'contract'|'cash', to, date, price }
@@ -2027,41 +2026,51 @@ function renderStock(){
   if (q){
     h += shown.length ? '<ul class="pay-list">' + shown.slice(0, 50).map(devRowHtml).join('') + '</ul>' : '<p class="empty" style="margin:0">مفيش جهاز بالرقم ده.</p>';
   } else {
-    // brand (first word of the name) → model → phones, each with its count and its own colour
-    var cnt = function(n){ return n === 1 ? 'جهاز' : n === 2 ? 'جهازين' : n <= 10 ? 'أجهزة' : 'جهاز'; };
-    var hueOf = function(t){ var x = 0; for (var i = 0; i < t.length; i++) x = (x * 31 + t.charCodeAt(i)) % 360; return x; };
-    var BRAND_H = { REDMI: 18, XIAOMI: 24, POCO: 48, SAMSUNG: 218, OPPO: 150, REALME: 52, VIVO: 205, HONOR: 190, INFINIX: 275, TECNO: 230, APPLE: 0, IPHONE: 0, NOKIA: 200, HUAWEI: 355, MOTOROLA: 260 };
-    var brands = {};
-    inS.forEach(function(d){
-      var m = d.model || 'من غير موديل', br = d.model ? m.split(' ')[0].toUpperCase() : 'من غير موديل';
-      var B = brands[br] = brands[br] || { n: 0, cost: 0, models: {} }; B.n++; B.cost += +d.cost || 0;
-      (B.models[m] = B.models[m] || []).push(d);
-    });
-    var bk = Object.keys(brands).sort(function(a, b){ return brands[b].n - brands[a].n; });
-    var d0name = function(m, br){ return m.slice(0, br.length); };
-    var bh = function(br){ return BRAND_H[br] != null ? BRAND_H[br] : hueOf(br); };
-    if (bk.length > 1) h += '<div class="stb-bar" role="group" aria-label="الماركات">' + bk.map(function(br){ return '<button type="button" class="stb-chip" style="--h:' + bh(br) + '" data-act="stBrand" data-b="' + esc(br) + '" aria-pressed="' + (S.stBrand === br) + '"><b>' + esc(br) + '</b><span class="stb-n">' + brands[br].n + '</span></button>'; }).join('') + '</div>';
-    h += bk.length ? bk.map(function(br){
-      var B = brands[br], H = bh(br), ms = Object.keys(B.models).sort(function(a, b){ return B.models[b].length - B.models[a].length || (a < b ? -1 : 1); });
-      var openB = S.stBrand === br || (S.stOpen || {})['b:' + br] || bk.length === 1 || ms.some(function(m){ return B.models[m].some(function(d){ return d.id === S.devOpen; }); });
-      return '<details class="stb st-brand" style="--h:' + H + '"' + (openB ? ' open' : '') + ' data-b="' + esc(br) + '"><summary><span class="stb-name">' + esc(br) + '</span>' +
-        '<span class="stb-meta">' + ms.length + ' موديل' + (own && B.cost ? ' · ' + fmt(round2(B.cost)) + ' ج' : '') + '<span class="stb-n" style="font-size:.95rem;min-width:32px;height:32px">' + B.n + '</span><span class="stb-car" aria-hidden="true">▾</span></span></summary>' +
-        '<div class="stb-body">' + ms.map(function(m, i){
-          var L = B.models[m], rest = m.slice(br.length).trim(), sp = /(\d+(?:\.\d+)?\/\d+(?:TB)?)/i.exec(rest);
-          var base = sp ? rest.slice(0, sp.index).trim() : rest, col = sp ? rest.slice(sp.index + sp[0].length).trim() : '';
-          var mh = (H + i * 67) % 360;   // each model in a brand gets its own colour
-          var openM = L.some(function(d){ return d.id === S.devOpen; }) || (S.stOpen || {})['m:' + m];
-          return '<details class="stm" style="--h:' + mh + '"' + (openM ? ' open' : '') + ' data-m="' + esc(m) + '"><summary><span class="stm-dot" aria-hidden="true"></span>' +
-            '<span class="stm-t"><b dir="ltr" style="unicode-bidi:plaintext;text-align:start">' + esc(base ? (d0name(m, br) + ' ' + base) : m) + '</b><span class="stm-tags">' + (sp ? '<span class="stm-tag sp" dir="ltr">' + esc(sp[0]) + '</span>' : '') + (col ? '<span class="stm-tag">' + esc(col) + '</span>' : '') + '</span></span>' +
-            '<span class="stm-n"><b>' + L.length + '</b><small>' + cnt(L.length) + '</small></span><span class="stb-car" aria-hidden="true">▾</span></summary>' +
-            '<ul class="pay-list">' + L.map(devRowHtml).join('') + '</ul></details>';
-        }).join('') + '</div></details>';
-    }).join('') : '<p class="empty" style="margin:0">لسه مفيش أجهزة في المخزن.</p>';
+    h += stockTreeHtml(inS, own, false);
   }
   h += '</div>';
   var sold = S.devs.filter(function(d){ return d.status === 'sold'; }).sort(function(a, b){ return (a.soldAt || '') < (b.soldAt || '') ? 1 : -1; }).slice(0, 15);
   if (sold.length) h += '<div class="card"><h2>آخر الأجهزة اللي اتباعت</h2><ul class="pay-list">' + sold.map(devRowHtml).join('') + '</ul></div>';
   return h;
+}
+function stockTreeHtml(inS, own, pick){
+  // brand → model → phones; used by the stock screen and by the phone picker in the contract form
+  var P = pick ? 'p' : '', SB = function(){ return pick ? S.pkBrand : S.stBrand; };
+    // brand (first word of the name) → model → phones, each with its count and its own colour
+  var cnt = function(n){ return n === 1 ? 'جهاز' : n === 2 ? 'جهازين' : n <= 10 ? 'أجهزة' : 'جهاز'; };
+  var hueOf = function(t){ var x = 0; for (var i = 0; i < t.length; i++) x = (x * 31 + t.charCodeAt(i)) % 360; return x; };
+  var BRAND_H = { REDMI: 18, XIAOMI: 24, POCO: 48, SAMSUNG: 218, OPPO: 150, REALME: 52, VIVO: 205, HONOR: 190, INFINIX: 275, TECNO: 230, APPLE: 0, IPHONE: 0, NOKIA: 200, HUAWEI: 355, MOTOROLA: 260 };
+  var brands = {};
+  inS.forEach(function(d){
+    var m = d.model || 'من غير موديل', br = d.model ? m.split(' ')[0].toUpperCase() : 'من غير موديل';
+    var B = brands[br] = brands[br] || { n: 0, cost: 0, models: {} }; B.n++; B.cost += +d.cost || 0;
+    (B.models[m] = B.models[m] || []).push(d);
+  });
+  var bk = Object.keys(brands).sort(function(a, b){ return brands[b].n - brands[a].n; });
+  var d0name = function(m, br){ return m.slice(0, br.length); };
+  var bh = function(br){ return BRAND_H[br] != null ? BRAND_H[br] : hueOf(br); };
+  var h = '';
+  if (bk.length > 1) h += '<div class="stb-bar" role="group" aria-label="الماركات">' + bk.map(function(br){ return '<button type="button" class="stb-chip" style="--h:' + bh(br) + '" data-act="stBrand" data-pk="' + (pick ? 1 : '') + '" data-b="' + esc(br) + '" aria-pressed="' + (SB() === br) + '"><b>' + esc(br) + '</b><span class="stb-n">' + brands[br].n + '</span></button>'; }).join('') + '</div>';
+  return h + (bk.length ? bk.map(function(br){
+    var B = brands[br], H = bh(br), ms = Object.keys(B.models).sort(function(a, b){ return B.models[b].length - B.models[a].length || (a < b ? -1 : 1); });
+    var openB = SB() === br || (S.stOpen || {})[P + 'b:' + br] || bk.length === 1 || ms.some(function(m){ return B.models[m].some(function(d){ return d.id === S.devOpen; }); });
+    return '<details class="stb st-brand" style="--h:' + H + '"' + (openB ? ' open' : '') + ' data-b="' + esc(br) + '"><summary><span class="stb-name">' + esc(br) + '</span>' +
+      '<span class="stb-meta">' + ms.length + ' موديل' + (own && B.cost ? ' · ' + fmt(round2(B.cost)) + ' ج' : '') + '<span class="stb-n" style="font-size:.95rem;min-width:32px;height:32px">' + B.n + '</span><span class="stb-car" aria-hidden="true">▾</span></span></summary>' +
+      '<div class="stb-body">' + ms.map(function(m, i){
+        var L = B.models[m], rest = m.slice(br.length).trim(), sp = /(\d+(?:\.\d+)?\/\d+(?:TB)?)/i.exec(rest);
+        var base = sp ? rest.slice(0, sp.index).trim() : rest, col = sp ? rest.slice(sp.index + sp[0].length).trim() : '';
+        var mh = (H + i * 67) % 360;   // each model in a brand gets its own colour
+        var openM = L.some(function(d){ return d.id === S.devOpen; }) || (S.stOpen || {})[P + 'm:' + m];
+        return '<details class="stm" style="--h:' + mh + '"' + (openM ? ' open' : '') + ' data-m="' + esc(m) + '"><summary><span class="stm-dot" aria-hidden="true"></span>' +
+          '<span class="stm-t"><b dir="ltr" style="unicode-bidi:plaintext;text-align:start">' + esc(base ? (d0name(m, br) + ' ' + base) : m) + '</b><span class="stm-tags">' + (sp ? '<span class="stm-tag sp" dir="ltr">' + esc(sp[0]) + '</span>' : '') + (col ? '<span class="stm-tag">' + esc(col) + '</span>' : '') + '</span></span>' +
+          '<span class="stm-n"><b>' + L.length + '</b><small>' + cnt(L.length) + '</small></span><span class="stb-car" aria-hidden="true">▾</span></summary>' +
+          '<ul class="pay-list">' + L.map(pick ? devPickRow : devRowHtml).join('') + '</ul></details>';
+      }).join('') + '</div></details>';
+  }).join('') : '<p class="empty" style="margin:0">' + (pick ? 'مفيش أجهزة في المخزن دلوقتي.' : 'لسه مفيش أجهزة في المخزن.') + '</p>');
+}
+function devPickRow(d){
+  var cur = S.draft && S.draft.imei === d.id;
+  return '<li style="display:block"><button type="button" class="dp-row' + (cur ? ' on' : '') + '" data-act="devPick" data-p="' + esc(d.id) + '"><span dir="ltr">' + esc(d.id) + '</span><small>' + (d.imei2 ? 'IMEI2 …' + esc(d.imei2.slice(-6)) : '') + (d.sn ? (d.imei2 ? ' · ' : '') + 'SN ' + esc(d.sn) : '') + ' · من ' + fmtISO(d.inAt) + '</small><b>' + (cur ? '✓ مختار' : 'اختار') + '</b></button></li>';
 }
 function devRowHtml(d){
   var own = isOwner(), sup = d.sup && S.sups.filter(function(x){ return x.id === d.sup; })[0], open = S.devOpen === d.id;
@@ -2860,7 +2869,7 @@ function renderForm(){
     '<div class="two">' + fld('phone', 'الموبايل (واتساب)', 'phone', d, tel) + fld('nid', 'الرقم القومي', 'nid', d, 'type="text" inputmode="numeric" dir="ltr" style="text-align:right"') + '</div>' +
     '<div id="nidHint">' + nidHintHtml(d.nid) + '</div>' +
     (d.editId && findC(d.editId) && cardPhotoFor(d.editId) ? '<button type="button" class="btn block ghost" style="margin:0 0 10px" data-act="nidReadF">' + (S.nidRes && S.nidRes.busy ? 'بقرا الرقم...' : 'اقرا الرقم القومي من صورة البطاقة') + '</button>' : '') +
-    '<div class="field"><label for="f-devpick">الجهاز</label>' + devPickHtml(d) + '<input id="f-device" data-d="device" type="text" autocomplete="off" value="' + esc(d.device || '') + '" placeholder="أو اكتب اسم الجهاز"></div>' +
+    '<div class="field"><label for="f-device">الجهاز</label>' + devPickHtml(d) + '<input id="f-device" data-d="device" type="text" autocomplete="off" value="' + esc(d.device || '') + '" placeholder="أو اكتب اسم الجهاز"></div>' +
     '<div class="field"><label for="f-imei">IMEI1 الجهاز</label><div style="display:flex;gap:6px"><input id="f-imei" data-d="imei" type="text" inputmode="numeric" dir="ltr" autocomplete="off" value="' + esc(d.imei || '') + '" placeholder="اختياري · 15 رقم"><button type="button" class="btn" style="margin:0" data-act="scanOpen" data-t="f-imei">كاميرا</button></div><div id="imeiInfo">' + devInfoHtml(d.imei, d.editId) + '</div></div>' +
     '<div class="field"><label for="f-imei2">IMEI2 الجهاز</label><div style="display:flex;gap:6px"><input id="f-imei2" data-d="imei2" type="text" inputmode="numeric" dir="ltr" autocomplete="off" value="' + esc(d.imei2 || '') + '" placeholder="اختياري · 15 رقم"><button type="button" class="btn" style="margin:0" data-act="scanOpen" data-t="f-imei2">كاميرا</button></div></div>' +
     '<div class="field"><label for="f-cat">التصنيف</label><select id="f-cat" data-d="cat">' + catOpts(d.cat) + '</select></div>' +
@@ -4164,9 +4173,10 @@ function enhanceSegs(root){
 }
 // remember which stock groups are open, so a refresh doesn't fold them
 document.addEventListener('toggle', function(e){
-  var d = e.target; if (!d || d.tagName !== 'DETAILS' || S.view !== 'stock') return;
-  var k = d.dataset.b ? 'b:' + d.dataset.b : d.dataset.m ? 'm:' + d.dataset.m : ''; if (!k) return;
-  S.stOpen = S.stOpen || {}; if (d.open) S.stOpen[k] = 1; else { delete S.stOpen[k]; if (d.dataset.b && S.stBrand === d.dataset.b) S.stBrand = ''; }
+  var d = e.target; if (!d || d.tagName !== 'DETAILS') return;
+  var pk = d.closest('.devpick') ? 'p' : '';
+  var k = d.dataset.b ? pk + 'b:' + d.dataset.b : d.dataset.m ? pk + 'm:' + d.dataset.m : ''; if (!k) return;
+  S.stOpen = S.stOpen || {}; if (d.open) S.stOpen[k] = 1; else { delete S.stOpen[k]; if (d.dataset.b && !pk && S.stBrand === d.dataset.b) S.stBrand = ''; if (d.dataset.b && pk && S.pkBrand === d.dataset.b) S.pkBrand = ''; }
 }, true);
 new MutationObserver(function(){ enhanceSegs($('main')); if (S.cam) camStart(); }).observe($('main'), { childList: true });
 function safeRender(){
@@ -4578,6 +4588,13 @@ $('main').addEventListener('click', function(e){
     logAct('استلام أجهزة', R.items.length + ' جهاز · ' + (R.model || R.items[0].model) + (R.cost ? ' · ' + fmt(R.cost) + ' للجهاز' : ''));
     toast('اتحفظ ' + R.items.length + ' جهاز في المخزن'); S.recv = { model: '', cost: R.cost, price: '', sup: R.sup, items: [] }; renderAll(); return;
   }
+  if (act === 'pickToggle'){ S.pickOpen = !S.pickOpen; renderAll(); return; }
+  if (act === 'devPick' && S.draft){
+    var pd = S.devs.filter(function(x){ return x.id === btn.dataset.p; })[0]; if (!pd) return;
+    S.draft.imei = pd.id; S.draft.imei2 = pd.imei2 || ''; S.draft.device = pd.model || S.draft.device || ''; S.pickOpen = false;
+    renderAll(); var fd = $('f-device'); if (fd) fd.scrollIntoView({ block: 'center' }); toast('اتختار ' + (pd.model || 'الجهاز')); return;
+  }
+  if (act === 'stBrand' && btn.dataset.pk){ S.pkBrand = S.pkBrand === btn.dataset.b ? '' : btn.dataset.b; renderAll(); return; }
   if (act === 'stBrand'){ S.stBrand = S.stBrand === btn.dataset.b ? '' : btn.dataset.b; renderAll(); var el = document.querySelector('details.st-brand[data-b="' + btn.dataset.b + '"]'); if (el && S.stBrand) el.scrollIntoView({ block: 'start', behavior: 'smooth' }); return; }
   if (act === 'cancelEdit'){
     var cid = S.draft && S.draft.editId; S.draft = null; S.fromForm = null; S.justSaved = true;
@@ -4966,16 +4983,6 @@ $('main').addEventListener('input', function(e){
     var bd = $('flcount'), fc = flCount(); if (bd){ bd.textContent = fc; bd.hidden = !fc; }
     return;
   }
-  if (t.id === 'f-devpick' && S.draft){
-    var pd = S.devs.filter(function(x){ return x.id === t.value; })[0];
-    S.draft.imei = pd ? pd.id : ''; if (pd) S.draft.device = pd.model || ''; S.draft.imei2 = pd ? pd.imei2 || '' : '';
-    var fi2 = $('f-imei2'); if (fi2) fi2.value = S.draft.imei2;
-    var fi = $('f-imei'); if (fi) fi.value = S.draft.imei;
-    var fv = $('f-device'); if (fv) fv.value = S.draft.device || '';
-    var ii0 = $('imeiInfo'); if (ii0) ii0.innerHTML = devInfoHtml(S.draft.imei, S.draft.editId);
-    var pv0 = $('preview'); if (pv0) pv0.textContent = formPreview(S.draft);
-    return;
-  }
   if (t.id === 'early-pct'){
     var ce = findC(S.curId); if (!ce) return;
     S.earlyPct = S.earlyPct || {}; S.earlyPct[ce.n] = t.value; S.earlyOpen = ce.n;
@@ -4986,7 +4993,7 @@ $('main').addEventListener('input', function(e){
   S.draft[f] = t.value;
   var pv = $('preview'); if (pv) pv.textContent = formPreview(S.draft);
   if (f === 'imei'){ var ii = $('imeiInfo'); if (ii) ii.innerHTML = devInfoHtml(S.draft.imei, S.draft.editId);
-    var dv = devFind(S.draft.imei), fp = $('f-devpick'); if (fp) fp.value = dv && fp.querySelector('option[value="' + dv.id + '"]') ? dv.id : '';
+    var dv = devFind(S.draft.imei);
     if (dv){ S.draft.imei2 = dv.id === imeiClean(S.draft.imei) ? (dv.imei2 || '') : dv.id; var fj = $('f-imei2'); if (fj) fj.value = S.draft.imei2; }
     if (dv && dv.status === 'stock' && !(S.draft.device || '').trim()){ S.draft.device = dv.model || ''; var fdv = $('f-device'); if (fdv) fdv.value = S.draft.device; } }
   if (f === 'nid'){ var nh = $('nidHint'); if (nh) nh.innerHTML = nidHintHtml(S.draft.nid); }
