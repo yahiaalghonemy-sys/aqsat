@@ -2110,7 +2110,8 @@ function scanPanel(){
     if (dupW) h += '<p style="color:#fca5a5;font-weight:700">⚠ ' + esc(dupW) + '</p>';
     if (!o.imeis.length) h += '<p style="color:#fbbf24">وجّه الكاميرا على الباركودات اللي على يمين الملصق.</p>';
     else if (!o.ean) h += '<p style="color:#fbbf24">لو فيه باركود موديل (رقمه بيبدأ بـ 6) بعّد الكاميرا لحد ما يدخل في الصورة. بعض العلب (زي OPPO) مفيهاش، كمّل عادي.</p>';
-    if (o.imeis.length === 1) h += '<p style="color:#fbbf24;margin-bottom:4px">لقيت IMEI واحد بس. لو IMEI2 مكتوب من غير باركود، وجّه الكاميرا على الكتابة ودوس:</p><button type="button" class="btn small block" style="margin:0 0 8px" data-sc="label"' + (SCAN.labelBusy ? ' disabled' : '') + '>' + (SCAN.labelBusy ? 'بقرا...' : 'اقرا IMEI2 (واسم الموديل) من الكتابة') + '</button>';
+    var miss = (o.imeis.length === 1 ? ['IMEI2'] : []).concat(o.imeis.length && !o.sn ? ['SN'] : []);
+    if (miss.length) h += '<p style="color:#fbbf24;margin-bottom:4px">' + (o.imeis.length === 1 ? 'لقيت IMEI واحد بس. ' : '') + 'لو ' + miss.join(' و') + ' مكتوب من غير باركود، وجّه الكاميرا على الكتابة ودوس:</p><button type="button" class="btn small block" style="margin:0 0 8px" data-sc="label"' + (SCAN.labelBusy ? ' disabled' : '') + '>' + (SCAN.labelBusy ? 'بقرا...' : 'اقرا ' + miss.join(' و') + ' (واسم الموديل) من الكتابة') + '</button>';
     // no model barcode: suggest the name of an earlier phone of the same type (same first 8 digits of IMEI = same model)
     if (o.imeis.length && !o.ean && !SCAN.boxModel && !SCAN.tacSkip){
       var tac = o.imeis[0].slice(0, 8), tp = S.devs.filter(function(x){ return x.id.slice(0, 8) === tac && x.model; }).pop();
@@ -2121,7 +2122,7 @@ function scanPanel(){
     else if (o.imeis.length){
       if (o.ean && m) h += '<p style="font-size:.85rem">الاسم المتسجل للباركود ده: <b>' + esc(m.name) + '</b>. اللي هتكتبه هنا هيبقى الاسم الجديد ليه.</p>';
       h += '<p style="margin-top:10px"><b>' + (SCAN.boxModel ? '✓ ' : '٢) ') + 'اسم الموديل</b>' + (o.ean ? ' (أول مرة للموديل ده، بعد كده هيتعرف لوحده)' : '') + '</p>';
-      if (o.imeis.length !== 1) h += '<button type="button" class="btn small block" style="margin:0 0 6px" data-sc="label"' + (SCAN.labelBusy ? ' disabled' : '') + '>' + (SCAN.labelBusy ? 'بقرا الاسم...' : 'وجّه الكاميرا على اسم الموديل (والرامات والمساحة واللون) ودوس هنا') + '</button>';
+      if (o.imeis.length !== 1 && o.sn) h += '<button type="button" class="btn small block" style="margin:0 0 6px" data-sc="label"' + (SCAN.labelBusy ? ' disabled' : '') + '>' + (SCAN.labelBusy ? 'بقرا الاسم...' : 'وجّه الكاميرا على اسم الموديل (والرامات والمساحة واللون) ودوس هنا') + '</button>';
 
       if (SCAN.labelMsg) h += '<p style="color:#fbbf24">' + esc(SCAN.labelMsg) + '</p>';
       h += '<input id="sc-model" type="text" list="dl-models" dir="ltr" placeholder="أو اكتب الاسم بإيدك" value="' + esc(SCAN.boxModel || '') + '" style="width:100%;margin:0 0 4px">';
@@ -2168,7 +2169,7 @@ function scanMaybeReadLabel(v, force){
   if (SCAN.target !== 'recv' || SCAN.labelBusy || !window.FB || !FB.readLabel) return;
   var o = scanClassify(Object.keys(SCAN.found));
   var needName = !(o.ean && modelByEan(o.ean) && !SCAN.fixModel);
-  if (!force || (!needName && o.imeis.length >= 2)) return;
+  if (!force || (!needName && o.imeis.length >= 2 && o.sn)) return;
   var key = Date.now();
   SCAN.labelTried = key; SCAN.labelBusy = true;
   var cv = document.createElement('canvas'), k = Math.min(1, 1600 / v.videoWidth); cv.width = Math.round(v.videoWidth * k); cv.height = Math.round(v.videoHeight * k);
@@ -2186,7 +2187,7 @@ function scanMaybeReadLabel(v, force){
     t = pp.slice(0, 5).join(' | ');
     if (t && !/^NONE$/i.test(t) && pp[1]) t = labelName(t); else t = '';
     SCAN.labelBusy = false;
-    if (!needName){ SCAN.labelMsg = ti.length ? '' : 'مقدرتش أقرا الـ IMEI2 من الكتابة. قرّب أكتر ودوس تاني، أو اكتبه بعدين من «تعديل البيانات».'; var pz = $('scanp'); if (pz) pz.innerHTML = scanPanel(); return; }
+    if (!needName){ var o2 = scanClassify(Object.keys(SCAN.found)); SCAN.labelMsg = (o2.imeis.length >= 2 || !o.imeis.length || o.imeis.length >= 2) && (o2.sn || o.sn) ? '' : 'مقدرتش أقرا ' + (o2.imeis.length < 2 ? 'IMEI2' : 'SN') + ' من الكتابة. قرّب أكتر ودوس تاني، أو كمّل وضيفه بعدين من «تعديل البيانات».'; var pz = $('scanp'); if (pz) pz.innerHTML = scanPanel(); return; }
     if (!t || t.length > 60){ SCAN.labelMsg = 'مقدرتش أقرا الاسم. قرّب على الاسم لوحده، وميّل العلبة شوية لو فيه لمعة، ودوس تاني. أو اكتبه بإيدك.'; }
     else { SCAN.boxModel = t; SCAN.boxSrc = 'label'; SCAN.labelMsg = ''; }
     var p2 = $('scanp'); if (p2) p2.innerHTML = scanPanel();
