@@ -2070,7 +2070,7 @@ function stockTreeHtml(inS, own, pick){
 }
 function devPickRow(d){
   var cur = S.draft && S.draft.imei === d.id;
-  return '<li style="display:block"><button type="button" class="dp-row' + (cur ? ' on' : '') + '" data-act="devPick" data-p="' + esc(d.id) + '"><span dir="ltr">' + esc(d.id) + '</span><small>' + (d.imei2 ? 'IMEI2 …' + esc(d.imei2.slice(-6)) : '') + (d.sn ? (d.imei2 ? ' · ' : '') + 'SN ' + esc(d.sn) : '') + ' · من ' + fmtISO(d.inAt) + '</small><b>' + (cur ? '✓ مختار' : 'اختار') + '</b></button></li>';
+  return '<li style="display:block"><button type="button" class="dp-row' + (cur ? ' on' : '') + '" data-act="devPick" data-p="' + esc(d.id) + '"><span dir="ltr">' + esc(d.id) + '</span><small>' + [d.imei2 ? 'IMEI2 …' + esc(d.imei2.slice(-6)) : '', d.sn ? 'SN ' + esc(d.sn) : '', 'في المخزن من ' + fmtISO(d.inAt)].filter(Boolean).join(' · ') + '</small><b>' + (cur ? '✓ مختار' : 'اختار') + '</b></button></li>';
 }
 function devRowHtml(d){
   var own = isOwner(), sup = d.sup && S.sups.filter(function(x){ return x.id === d.sup; })[0], open = S.devOpen === d.id;
