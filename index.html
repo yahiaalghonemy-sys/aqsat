@@ -1044,6 +1044,28 @@ function logAct(act, txt, n){
   FB.setDoc('log/' + d.id, d).catch(function(){});
   if (S.log) S.log.push(d);
 }
+/* the down payment can come in parts on different days: c.down is the first part, c.downMore the later ones */
+function downMore(c){ return Array.isArray(c.downMore) ? c.downMore : []; }
+function downTotal(c){ return round2((+c.down || 0) + downMore(c).reduce(function(a, x){ return a + (+x.amt || 0); }, 0)); }
+function downHtml(c){
+  var more = downMore(c), x0 = +c.downX > 0 ? ' · منه ' + fmt(c.downX) + ' ' + ACCT[c.downAcct || 'voda'] : '';
+  if (!more.length) return fmt(c.down) + (x0 ? '<small style="display:block;font-weight:400;font-size:.75rem">' + x0.slice(3) + '</small>' : '');
+  return fmt(downTotal(c)) + '<small style="display:block;font-weight:400;font-size:.75rem;line-height:1.6">' +
+    fmt(c.down) + ' يوم ' + fmtISO(c.downDate || c.sold) + x0 + more.map(function(m, i){
+      return '<br>+ ' + fmt(m.amt) + ' يوم ' + fmtISO(m.date) + (+m.x > 0 ? ' · منه ' + fmt(m.x) + ' ' + ACCT[m.acct || 'voda'] : '') + (m.by ? ' · ' + esc(m.by) : '') +
+        (isOwner() ? ' <button type="button" class="btn small ghost" style="padding:0 6px;min-height:0;margin:0" data-act="downDel" data-i="' + i + '" aria-label="مسح الدفعة دي">' + (S.confirm === 'downDel' + i ? 'تأكيد المسح' : '×') + '</button>' : '');
+    }).join('') + '</small>';
+}
+function downAddHtml(c){
+  var t = iso(today0());
+  return '<details style="margin-top:10px"' + (S.downAddOpen ? ' open' : '') + '><summary>العميل دفع جزء تاني من المقدم؟</summary>' +
+    '<div class="two" style="align-items:end;margin-top:8px"><div class="field" style="margin:0"><label for="dm-amt">المبلغ</label><input id="dm-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
+    '<div class="field" style="margin:0"><label for="dm-date">اليوم</label><input id="dm-date" type="date" value="' + t + '"' + (isOwner() ? '' : ' max="' + t + '" min="' + t + '"') + '></div></div>' +
+    '<div class="two" style="align-items:end"><div class="field" style="margin:0"><label for="dm-x">منه تحويل</label><input id="dm-x" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
+    '<div class="field" style="margin:0"><label for="dm-acct">على</label><select id="dm-acct"><option value="voda">فودافون كاش</option><option value="insta">إنستاباي</option></select></div></div>' +
+    '<button type="button" class="btn small primary block" style="margin:8px 0 0" data-act="downAdd">سجّل الدفعة</button>' +
+    '<p class="note" style="margin:6px 0 0">بتدخل درج اليوم ده (والتحويل في حسابه) وبتتجمع على المقدم.</p></details>';
+}
 function saveContract(c){
   c.rev = Date.now();
   clearTimeout(writeTimers[c.n]);
@@ -1525,7 +1547,7 @@ function cardClass(st){
 function cCard(c, k){
   var foot;
   if (k.status === 'خلصان' || k.status === 'اتقفل بتسوية') foot = '<span>خلّص كل الأقساط · في الأرشيف</span>';
-  else if (k.status === PEND) foot = '<span>دفع مقدم ' + fmt(c.down) + ' يوم ' + fmtISO(c.downDate || c.sold) + '</span><span>الحسبة لسه</span>';
+  else if (k.status === PEND) foot = '<span>دفع مقدم ' + fmt(downTotal(c)) + ' يوم ' + fmtISO(c.downDate || c.sold) + '</span><span>الحسبة لسه</span>';
   else if (k.status === 'أرشيف') foot = '<span>في الأرشيف (مش بيتحسب)</span><span>' + (k.rem > 0 ? 'باقي ' + fmt(k.rem) : '') + '</span>';
   else if (k.late > S.set.minLate) foot = '<span>متأخر ' + fmt(k.late) + ' جنيه</span><span>' + (k.lm ? monthsTxt(k.lm) : '') + '</span>';
   else foot = '<span>المتبقي ' + fmt(k.rem) + ' جنيه</span><span>' + (k.next ? 'القسط الجاي ' + fmtDate(k.next) : '') + '</span>';
@@ -2921,12 +2943,13 @@ function renderDetail(c){
   if (c.pending){
     return '<div class="card"><div class="c-top"><h2 style="margin:0">' + esc(c.name) + '</h2>' + chipFor(PEND) + '</div>' +
       '<div class="c-sub">عقد #' + c.n + (c.device ? ' · ' + esc(c.device) : '') + (c.phone ? ' · <a href="tel:' + esc(c.phone) + '" dir="ltr">' + esc(c.phone) + '</a>' : '') + '</div>' +
-      '<div class="kv"><div><span>المقدم اللي اتدفع</span><b>' + fmt(c.down) + (+c.downX > 0 ? '<small style="display:block;font-weight:400;font-size:.75rem">منه ' + fmt(c.downX) + ' ' + ACCT[c.downAcct || 'voda'] + '</small>' : '') + '</b></div><div><span>يوم</span><b>' + fmtISO(c.downDate || c.sold) + '</b></div>' +
+      '<div class="kv"><div><span>المقدم اللي اتدفع</span><b>' + downHtml(c) + '</b></div><div><span>يوم</span><b>' + fmtISO(c.downDate || c.sold) + '</b></div>' +
       (c.createdBy ? '<div><span>سجّله</span><b>' + esc(c.createdBy) + '</b></div>' : '') + (c.notes ? '<div style="grid-column:1/-1"><span>ملاحظات</span><b>' + esc(c.notes) + '</b></div>' : '') + '</div>' +
       (isOwner() ? '<details style="margin-top:10px"><summary>جزء من المقدم جه تحويل؟</summary><div class="two" style="align-items:end;margin-top:8px">' +
         '<div class="field" style="margin:0"><label for="px-amt">منه تحويل</label><input id="px-amt" type="number" inputmode="decimal" min="0" step="any" placeholder="0" value="' + (c.downX ? esc(c.downX) : '') + '"></div>' +
         '<div class="field" style="margin:0"><label for="px-acct">على</label><select id="px-acct"><option value="voda">فودافون كاش</option><option value="insta"' + (c.downAcct === 'insta' ? ' selected' : '') + '>إنستاباي</option></select></div></div>' +
         '<button type="button" class="btn small block" style="margin:8px 0 0" data-act="pendX">حفظ</button></details>' : '') +
+      downAddHtml(c) +
       (isOwner() ? '<button type="button" class="btn primary block" style="margin:12px 0 0" data-act="edit" data-id="' + c.n + '">كمّل الحسبة</button>' : '<p class="note" style="margin:12px 0 0">صاحب المحل هيكمّل الحسبة.</p>') + '</div>' +
       (isOwner() ? '<div class="card"><h2>مسح</h2><p class="sub" style="margin-top:0">لو العميل رجّع واسترد المقدم، امسح الملف ده وسجّل المبلغ اللي رجع مصروف من الدرج.</p>' +
         '<button type="button" class="btn small danger" data-act="delC">' + (S.confirm === 'delC' ? 'تأكيد المسح' : 'مسح الملف') + '</button></div>' : '') + photosHtml(c);
@@ -2948,7 +2971,7 @@ function renderDetail(c){
     '<div><span>السعر الكاش</span><b>' + fmt(c.cash) + '</b></div>' +
     (c.imei ? '<div><span>IMEI1 الجهاز</span><b dir="ltr" style="unicode-bidi:plaintext;font-size:.9rem">' + esc(c.imei) + '</b></div>' : '') +
     (c.imei2 ? '<div><span>IMEI2 الجهاز</span><b dir="ltr" style="unicode-bidi:plaintext;font-size:.9rem">' + esc(c.imei2) + '</b></div>' : '') +
-    '<div><span>المقدم</span><b>' + fmt(c.down) + (+c.downX > 0 ? '<small style="display:block;font-weight:400;font-size:.75rem">منه ' + fmt(c.downX) + ' ' + ACCT[c.downAcct || 'voda'] + '</small>' : '') + '</b></div>' +
+    '<div><span>المقدم</span><b>' + downHtml(c) + '</b></div>' +
     (isOwner() && profitRatio(c) !== null ? '<div><span>ربح التقسيط' + ({ linked: ' (من الحسابات القديمة)', est: ' (تقديري)', manual: ' (يدوي)' }[profitInfo(c).kind] || '') + '</span><b>' + fmt(contractPremium(c)) + ' (' + Math.round(profitRatio(c) * 100) + '% من كل قسط)</b></div>' : '') +
     (c.sold ? '<div><span>تاريخ البيع</span><b>' + fmtISO(c.sold) + '</b></div>' : '') +
     (k.extras ? '<div><span>إضافات على الحساب</span><b>' + fmt(k.extras) + '</b></div><div><span>اتدفع من الإضافات</span><b>' + fmt(k.extrasPaid) +
@@ -2957,7 +2980,7 @@ function renderDetail(c){
     (c.email ? '<div class="wide"><span>جيميل العميل</span><b dir="ltr" style="font-weight:500">' + esc(c.email) + '</b></div>' : '') +
     (c.nid ? '<div class="wide"><span>الرقم القومي</span><b dir="ltr" style="font-weight:500">' + esc(c.nid) + '</b></div>' : '') +
     (c.notes ? '<div class="wide"><span>ملاحظات</span><b style="font-weight:500">' + esc(c.notes) + '</b></div>' : '') +
-    '</div>';
+    '</div>' + (!c.imp && c.sold && (today0() - pd(c.sold)) / 864e5 <= 45 ? downAddHtml(c) : '');
   var acts = '';
   if (c.phone) acts += '<a class="btn small" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.phone, isLate ? lateText(c) : 'السلام عليكم يا ' + c.name + '، من ' + S.set.shop + '.')) + '">' + (isLate ? 'ذكّر على واتساب' : 'واتساب') + '</a>';
   if (c.gphone && isLate) acts += '<a class="btn small ghost" target="_blank" rel="noopener noreferrer" href="' + esc(waLink(c.gphone, 'السلام عليكم، تذكير من ' + S.set.shop + ' بخصوص قسط ' + c.name + ' المتأخر. ممكن تبلّغه؟ شكرًا.')) + '">كلّم الضامن</a>';
@@ -3063,6 +3086,14 @@ function dayEntries(d){
     var x = Math.min(+c.downX || 0, +c.down);
     E.push({ n: c.n, name: c.name, amount: +c.down, cash: round2(+c.down - x), xfer: x, w: x ? (c.downAcct || 'voda') : '', by: c.createdBy, what: 'مقدم' });
   });
+  S.contracts.forEach(function(c){
+    if (c.imp) return;
+    downMore(c).forEach(function(m){
+      if (m.date !== d || !(isOwner() || m.byId === me)) return;
+      var x = Math.min(+m.x || 0, +m.amt || 0);
+      E.push({ n: c.n, name: c.name, amount: +m.amt, cash: round2(+m.amt - x), xfer: x, w: x ? (m.acct || 'voda') : '', by: m.by, what: 'باقي مقدم' });
+    });
+  });
   return E;
 }
 function dayGroups(E){
@@ -3076,7 +3107,7 @@ function dayGroups(E){
 }
 function renderDay(){
   var d = S.day, E = dayEntries(d), G = dayGroups(E), total = 0, by = {}, nPay = 0, nDown = 0;
-  E.forEach(function(e){ total += e.amount; var w = e.by || 'غير محدد'; by[w] = (by[w] || 0) + e.amount; if (e.what === 'مقدم') nDown++; else nPay++; });
+  E.forEach(function(e){ total += e.amount; var w = e.by || 'غير محدد'; by[w] = (by[w] || 0) + e.amount; if (e.what === 'مقدم' || e.what === 'باقي مقدم') nDown++; else nPay++; });
   total = round2(total);
   var h = tabs('day') + (isOwner() ? '' : '<p class="note">بتشوف تحصيلك إنت بس.</p>') + '<div class="card"><div class="field" style="margin:0"><label for="day">اليوم</label><input id="day" data-s="day" type="date" value="' + esc(d) + '"></div></div>';
   h += '<div class="tally"><span>' + (d === iso(today0()) ? 'اتحصّل النهارده' : 'اتحصّل يوم ' + fmtISO(d)) + '</span><b>' + fmt(total) + ' <small style="font-size:1rem;font-weight:500">جنيه</small></b>' +
@@ -3116,7 +3147,11 @@ function openingFor(d){
 function boxDay(d){
   var r = { inst: 0, instOther: 0, down: 0, sale: 0, saleOther: 0, exp: 0 };
   S.pays.forEach(function(p){ if (p.date !== d) return; r.inst += cashOf(p); r.instOther += xferOf(p); });
-  S.contracts.forEach(function(c){ if ((c.downDate || c.sold) === d && !c.imp){ r.down += (+c.down || 0) - (+c.downX || 0); r.downOther = (r.downOther || 0) + (+c.downX || 0); } });
+  S.contracts.forEach(function(c){
+    if (c.imp) return;
+    if ((c.downDate || c.sold) === d){ r.down += (+c.down || 0) - (+c.downX || 0); r.downOther = (r.downOther || 0) + (+c.downX || 0); }
+    downMore(c).forEach(function(m){ if (m.date === d){ var x = Math.min(+m.x || 0, +m.amt || 0); r.down += (+m.amt || 0) - x; r.downOther = (r.downOther || 0) + x; } });
+  });
   S.cash.forEach(function(x){ if (x.date !== d) return; r.sale += cashOf(x); r.saleOther += xferOf(x); });
   S.exps.forEach(function(x){ if (x.date === d) r.exp += +x.amount || 0; });
   r.toSafe = 0; S.moves.forEach(function(m){ if (m.kind === 'd2s' && m.date === d) r.toSafe += +m.amount || 0; });
@@ -3398,7 +3433,7 @@ function isMerged(c){
   if (c.merged === false) return false;
   if (c.merged || /مجمع/.test(c.name || '')) return true;
   var cash = +c.cash || 0, tot = +c.total || 0;
-  return cash > 0 && tot > 0 && Math.abs(cash - tot) < 1 && !(+c.down > 0);
+  return cash > 0 && tot > 0 && Math.abs(cash - tot) < 1 && !(downTotal(c) > 0);
 }
 function carriedFrom(src, toN){ var t = 0; payList(src).forEach(function(p){ if (p.carry && (toN === undefined || p.carryTo === toN)) t += +p.amount || 0; }); return round2(t); }
 function profitInfo(c, depth){
@@ -3422,7 +3457,7 @@ function profitInfo(c, depth){
     return { prem: round2(prem), ratio: prem / tot, kind: carried > 0 ? 'linked' : 'est', estPart: round2(estPart) };
   }
   if (!(+c.cash > 0)) return null;
-  var pr = round2(tot - Math.max(0, (+c.cash || 0) - (+c.down || 0)));
+  var pr = round2(tot - Math.max(0, (+c.cash || 0) - downTotal(c)));
   return { prem: pr, ratio: pr / tot, kind: 'real', estPart: 0 };
 }
 function contractPremium(c){ var i = profitInfo(c); return i ? i.prem : 0; }
@@ -3714,7 +3749,7 @@ function bkXlsx(){
   toast('بجهز الملف...');
   import('https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs').then(function(X){
     var wb = X.utils.book_new(), add = function(name, rows){ var ws = X.utils.json_to_sheet(rows.length ? rows : [{ '': 'مفيش بيانات' }]); ws['!views'] = [{ RTL: true }]; X.utils.book_append_sheet(wb, ws, name); };
-    add('العقود', S.contracts.map(function(c){ var k = calc(c); return { 'رقم': c.n, 'الاسم': c.name, 'الموبايل': c.phone || '', 'الجهاز': c.device || '', 'التصنيف': c.cat || '', 'تاريخ البيع': c.sold || '', 'السعر الكاش': +c.cash || 0, 'المقدم': +c.down || 0,
+    add('العقود', S.contracts.map(function(c){ var k = calc(c); return { 'رقم': c.n, 'الاسم': c.name, 'الموبايل': c.phone || '', 'الجهاز': c.device || '', 'التصنيف': c.cat || '', 'تاريخ البيع': c.sold || '', 'السعر الكاش': +c.cash || 0, 'المقدم': downTotal(c),
       'إجمالي القسط': +c.total || 0, 'الشهور': +c.months || 0, 'الخطة': c.plan ? planStr(c.plan) : '', 'أول قسط': c.first || '', 'اتدفع': k.paid, 'المتأخر': k.late, 'الباقي': k.rem, 'الإضافات': k.extras, 'الحالة': k.status,
       'الضامن': c.gname || '', 'موبايل الضامن': c.gphone || '', 'ملاحظات': c.notes || '' }; }));
     add('الدفعات', S.pays.slice().sort(function(a, b){ return a.date < b.date ? -1 : 1; }).map(function(p){ var c = findC(p.n); return { 'التاريخ': p.date, 'رقم العقد': p.n, 'العميل': c ? c.name : '', 'المبلغ': +p.amount || 0, 'منها إضافات': +p.extra || 0,
@@ -3837,7 +3872,7 @@ function groupText(key){
 }
 function earlyCalc(c, k){
   var raw = S.earlyPct && S.earlyPct[c.n], pct = parseFloat(raw);
-  var cashRem = Math.max(0, (+c.cash || 0) - (+c.down || 0)), extraRem = Math.max(0, (k.extras || 0) - (k.extrasPaid || 0));
+  var cashRem = Math.max(0, (+c.cash || 0) - downTotal(c)), extraRem = Math.max(0, (k.extras || 0) - (k.extrasPaid || 0));
   if (!(pct >= 0) || raw === '') return { cashRem: cashRem, extraRem: extraRem, none: true };
   var factor = pct >= 100 ? pct / 100 : 1 + pct / 100;
   var after = Math.round(cashRem * factor), need = Math.max(0, after - k.instPaid + extraRem);
@@ -3911,7 +3946,8 @@ function acctLedger(a){
   } else {
     S.pays.forEach(function(p){ var x = xferOf(p); if (x && walletOf(p) === a && since(p.date)){ var c = findC(p.n); L.push({ date: p.date, amt: x, label: 'قسط · ' + (c ? c.name : '#' + p.n), by: p.by, xid: p.id }); } });
     S.cash.forEach(function(p){ var x = xferOf(p); if (x && walletOf(p) === a && since(p.date)) L.push({ date: p.date, amt: x, label: 'بيع · ' + (p.item || p.type), by: p.by, xid: p.id }); });
-    S.contracts.forEach(function(c){ var dd = c.downDate || c.sold; if (+c.downX > 0 && !c.imp && (c.downAcct || 'voda') === a && since(dd)) L.push({ date: dd, amt: +c.downX, label: 'مقدم · ' + c.name, by: c.createdBy, xid: 'dn' + c.n }); });
+    S.contracts.forEach(function(c){ var dd = c.downDate || c.sold; if (+c.downX > 0 && !c.imp && (c.downAcct || 'voda') === a && since(dd)) L.push({ date: dd, amt: +c.downX, label: 'مقدم · ' + c.name, by: c.createdBy, xid: 'dn' + c.n });
+      if (!c.imp) downMore(c).forEach(function(m, i){ if (+m.x > 0 && (m.acct || 'voda') === a && since(m.date)) L.push({ date: m.date, amt: +m.x, label: 'باقي مقدم · ' + c.name, by: m.by, xid: 'dm' + c.n + '-' + i }); }); });
   }
   S.moves.forEach(function(m){
     if (!since(m.date)) return;
@@ -4770,6 +4806,23 @@ $('main').addEventListener('click', function(e){
     savePhoto(c, act === 'scanSave' ? (/^بطاقة/.test(skind) ? sideKind(skind, 'وش وضهر') : 'بطاقة العميل (وش وضهر)') : skind, act === 'scanSave' ? SP.data : SP.whole);
     S.scanPrev = null; renderAll();
   } else if (act === 'scanCancel'){ S.scanPrev = null; renderAll();
+  } else if (act === 'downAdd'){
+    var dma = round2(parseFloat($('dm-amt').value) || 0), dmx = round2(parseFloat($('dm-x').value) || 0), dmd = $('dm-date').value || iso(today0());
+    if (!(dma > 0)){ toast('اكتب المبلغ'); return; }
+    if (dmx > dma + 0.01){ toast('التحويل أكبر من المبلغ'); return; }
+    if (!isOwner()) dmd = iso(today0());
+    var dmo = { amt: dma, date: dmd, by: S.user ? S.user.name : '', byId: S.user ? S.user.id : '', at: Date.now() };
+    if (dmx > 0){ dmo.x = dmx; dmo.acct = $('dm-acct').value; }
+    c.downMore = downMore(c).concat([dmo]); S.downAddOpen = false;
+    saveContract(c); logAct('باقي مقدم', c.name + ' (#' + c.n + '): ' + fmt(dma) + ' يوم ' + fmtISO(dmd) + (dmx ? ' · منه ' + fmt(dmx) + ' ' + ACCT[dmo.acct] : '') + ' · المقدم بقى ' + fmt(downTotal(c)), c.n);
+    renderAll(); toast('اتسجلت. المقدم بقى ' + fmt(downTotal(c)));
+  } else if (act === 'downDel'){
+    if (!isOwner()) return;
+    var di = +btn.dataset.i, dl = downMore(c)[di]; if (!dl) return;
+    if (!confirmed('downDel' + di)){ renderAll(); return; }
+    c.downMore = downMore(c).filter(function(x, j){ return j !== di; }); if (!c.downMore.length) delete c.downMore;
+    saveContract(c); logAct('مسح باقي مقدم', c.name + ' (#' + c.n + '): ' + fmt(dl.amt) + ' يوم ' + fmtISO(dl.date), c.n);
+    renderAll(); toast('اتمسحت');
   } else if (act === 'pendX'){
     if (!isOwner()) return;
     var pxa = round2(parseFloat($('px-amt').value) || 0);
