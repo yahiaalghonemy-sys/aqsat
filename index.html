@@ -3976,8 +3976,8 @@ function supAccount(id){
   rows.sort(function(x, y){ return x.date < y.date ? 1 : -1; });
   return { bought: round2(bought), paid: round2(paid), owe: round2(bought - paid), rows: rows };
 }
-function moneyPair(prefix){
-  return '<div class="field" style="margin:0"><label for="' + prefix + '-cash">من الخزنة (نقدي)</label><input id="' + prefix + '-cash" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
+function moneyPair(prefix, drawer){
+  return (drawer && isOwner() ? '<div class="field" style="margin:0"><label for="' + prefix + '-drw">من الدرج (نقدي)</label><input id="' + prefix + '-drw" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' : '') + '<div class="field" style="margin:0"><label for="' + prefix + '-cash">من الخزنة (نقدي)</label><input id="' + prefix + '-cash" type="number" inputmode="decimal" min="0" step="any" placeholder="0"></div>' +
          '<div class="field" style="margin:0"><label for="' + prefix + '-xfer">تحويل</label><div style="display:flex;gap:6px"><input id="' + prefix + '-xfer" type="number" inputmode="decimal" min="0" step="any" placeholder="0" style="flex:1;min-width:0">' +
          '<select id="' + prefix + '-xacct" aria-label="من" style="width:auto"><option value="voda">فودافون كاش</option><option value="insta">إنستاباي</option></select></div></div>';
 }
@@ -4102,11 +4102,11 @@ function renderSafe(){
         (own ? row('اتشرى منه', ac.bought) + row('اتدفعله', ac.paid) + '<div class="rep-row" style="font-size:1.1rem"><span><b>ليه عندنا (مؤجل)</b></span><b style="color:' + (ac.owe > 0 ? 'var(--bad)' : 'var(--good)') + '">' + fmt(ac.owe) + '</b></div>' : '') + '</div>';
       h += '<div class="card"><h2>فاتورة جديدة</h2><div class="pay-form">' +
         '<div class="field" style="margin:0"><label for="inv-amt">مبلغ الفاتورة</label><input id="inv-amt" type="number" inputmode="decimal" min="0" step="any"></div>' +
-        '<div class="field" style="margin:0"><label for="inv-date">التاريخ</label><input id="inv-date" type="date" value="' + iso(today0()) + '"></div>' + moneyPair('inv') +
+        '<div class="field" style="margin:0"><label for="inv-date">التاريخ</label><input id="inv-date" type="date" value="' + iso(today0()) + '"></div>' + moneyPair('inv', true) +
         '<div class="field wide" style="margin:0"><label for="inv-note">ملاحظة (الأصناف مثلاً)</label><input id="inv-note" type="text"></div></div>' +
-        '<p class="sub" style="margin:0 0 8px">اللي ما اتدفعش من الفاتورة بيتسجل مؤجل على حساب التاجر.</p>' +
+        '<p class="sub" style="margin:0 0 8px">اللي ما اتدفعش من الفاتورة بيتسجل مؤجل على حساب التاجر. اللي اتدفع من الدرج بيتخصم من درج اليوم ده.</p>' +
         '<button type="button" class="btn primary block" style="margin-bottom:0" data-act="addInv">تسجيل الفاتورة</button></div>';
-      h += '<div class="card"><h2>دفعة للتاجر (من المؤجل)</h2><div class="pay-form">' + moneyPair('sp') +
+      h += '<div class="card"><h2>دفعة للتاجر (من المؤجل)</h2><div class="pay-form">' + moneyPair('sp', true) +
         '<div class="field" style="margin:0"><label for="sp-date">التاريخ</label><input id="sp-date" type="date" value="' + iso(today0()) + '"></div>' +
         '<div class="field" style="margin:0"><label for="sp-note">ملاحظة</label><input id="sp-note" type="text"></div></div>' +
         '<button type="button" class="btn block" style="margin-bottom:0" data-act="paySup">تسجيل الدفعة</button></div>';
@@ -4579,17 +4579,24 @@ $('main').addEventListener('click', function(e){
   }
   if (act === 'openSup'){ S.supId = btn.dataset.p; renderAll(); window.scrollTo(0, 0); return; }
   if (act === 'supBack'){ S.supId = null; renderAll(); return; }
+  var drwToSafe = function(amt, date, note){
+    if (!(amt > 0)) return;
+    var nw = new Date(), dm = { id: uid(), date: date, kind: 'd2s', from: 'drawer', to: 'safe', amount: amt, at: ('0' + nw.getHours()).slice(-2) + ':' + ('0' + nw.getMinutes()).slice(-2), note: note, by: S.user.name, byId: S.user.id };
+    S.moves.push(dm); FB.setDoc('safeMoves/' + dm.id, dm).catch(fail('مقدرتش أحفظ! اتأكد من النت.'));
+  };
   if (act === 'addInv'){
-    var ia = numIn('inv-amt'), ic = numIn('inv-cash'), ix = numIn('inv-xfer'), idt = $('inv-date').value;
+    var ia = numIn('inv-amt'), ic = numIn('inv-cash'), ix = numIn('inv-xfer'), idr = $('inv-drw') ? numIn('inv-drw') : 0, idt = $('inv-date').value;
     if (!ia || !idt){ toast('اكتب مبلغ الفاتورة والتاريخ'); return; }
-    if (ic + ix > ia + 0.5){ toast('المدفوع أكبر من الفاتورة'); return; }
+    if (ic + ix + idr > ia + 0.5){ toast('المدفوع أكبر من الفاتورة'); return; }
+    drwToSafe(idr, idt, 'لفاتورة ' + ((supById(S.supId) || {}).name || 'تاجر')); ic = round2(ic + idr);
     var iv = { id: uid(), sup: S.supId, date: idt, amount: ia, cash: ic, xfer: ix, xferAcct: ($('inv-xacct') || {}).value || 'voda', note: $('inv-note').value.trim(), by: S.user.name, byId: S.user.id };
     S.invs.push(iv); FB.setDoc('invoices/' + iv.id, iv).catch(fail('مقدرتش أحفظ الفاتورة! اتأكد من النت.')); renderAll();
     toast('اتسجلت الفاتورة' + (ia - ic - ix > 0.5 ? ' · مؤجل ' + fmt(round2(ia - ic - ix)) : '')); return;
   }
   if (act === 'paySup'){
-    var pc = numIn('sp-cash'), pxf = numIn('sp-xfer'), pdt = $('sp-date').value, nt = $('sp-note').value.trim();
-    if (!(pc + pxf) || !pdt){ toast('اكتب المبلغ والتاريخ'); return; }
+    var pc = numIn('sp-cash'), pxf = numIn('sp-xfer'), pdr = $('sp-drw') ? numIn('sp-drw') : 0, pdt = $('sp-date').value, nt = $('sp-note').value.trim();
+    if (!(pc + pxf + pdr) || !pdt){ toast('اكتب المبلغ والتاريخ'); return; }
+    drwToSafe(pdr, pdt, 'دفعة لـ ' + ((supById(S.supId) || {}).name || 'تاجر')); pc = round2(pc + pdr);
     [['safe', pc], [($('sp-xacct') || {}).value || 'voda', pxf]].forEach(function(z){
       if (!z[1]) return;
       var m2 = { id: uid(), date: pdt, kind: 'sup', sup: S.supId, from: z[0], amount: z[1], note: nt, by: S.user.name, byId: S.user.id };
